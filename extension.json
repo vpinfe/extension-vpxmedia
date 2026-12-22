@@ -1,0 +1,18 @@
+{
+  "name": "vpxmedia",
+  "display_name": "vpxmedia",
+  "home": "https://github.com/vpinfe/extension-vpxmedia/blob/main/docs/vpxmedia.md",
+  "source": "https://github.com/vpinfe/extension-vpxmedia",
+  "picture": "logo.png",
+  "version": "1.0.0",
+  "author": "VPinFE",
+  "requires_platform": 1,
+  "scopes": [
+    "games:read"
+  ],
+  "capabilities": [
+    "net:outbound",
+    "config:own",
+    "ui:mount"
+  ]
+}
