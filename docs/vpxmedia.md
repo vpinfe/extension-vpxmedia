@@ -62,8 +62,9 @@ restart.  Stopping the job forgets it.
 
 ### What a review sends
 
-Each table's folder and file names and a fingerprint of each media file, never the files
-themselves.  A game marked Private is never sent.  A library of more than 5,000 tables, or a
+The library's name, each table's folder and file names and VPS ids, each media file's name, size
+and fingerprint, and this extension's name and version.  Never the files themselves.  A game
+marked Private is never sent.  A library of more than 5,000 tables, or a
 list over 5 MB, sends nothing and says so; a table with more than 200 media files, or a folder
 name vpxmedia cannot take, is left out and named in the job.
 

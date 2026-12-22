@@ -23,7 +23,7 @@
   "settings.profile.help": "How this library is listed when you review it on vpxmedia",
   "error.profile": "Use 1 to 40 letters, digits, spaces, dots, dashes or underscores",
   "action.sync.label": "Review on vpxmedia",
-  "action.sync.description": "Sends the library name, folders, VPS ids, each file's name, size and fingerprint, and this extension's name and version.  Never the files or private games.",
+  "action.sync.description": "Sends a list of your media, not the files",
   "action.sync.confirm": "Review on vpxmedia",
   "sync.title": "Sync with vpxmedia",
   "sync.review": "Review on vpxmedia",
