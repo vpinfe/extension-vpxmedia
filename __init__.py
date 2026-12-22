@@ -27,7 +27,7 @@ def register(ctx: Any) -> None:
 
     ctx.ui.settings([{"key": "api_key", "type": "secret"}], check=check)
     ctx.ui.link("get_key", client.SITE)
-    ctx.ui.action("test", _Test(held), icon="check", tier="library")
+    ctx.ui.action("test", _Test(held), icon="wifi", tier="library")
     ctx.ui.action("forget_key", _Forget(ctx), icon="lock", tier="library")
     ctx.ui.action("set_key", _SetKey(held), icon="lock", tier="library")
     ctx.ui.needs({"needs_key": {"action": "set_key", "tone": "accent"}},
@@ -57,6 +57,7 @@ class _Held:
         try:
             client.me(key)
         except client.KeyRefused:
+            self._refused = key.strip()
             raise ValueError(self._ctx.t("error.refused")) from None
         except Exception:
             raise Unavailable(self._ctx.t("error.unreachable")) from None
@@ -82,7 +83,7 @@ class _Held:
             self._refused = key
             logger.warning("vpxmedia did not accept the key")
             return {}
-        except Unavailable:
+        except Exception:
             self._failed_at = time.monotonic()
             raise
         self._failed_at = 0.0

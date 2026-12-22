@@ -70,6 +70,18 @@ class SearchTests(unittest.TestCase):
             self.assertEqual(_held().offers_all({"vps_id": "abc123"}), {})
 
 
+class UnreachableTests(unittest.TestCase):
+    def test_a_connection_that_fails_marks_the_source_unreachable(self) -> None:
+        held = _held()
+
+        def down(url: str, **_: object) -> None:
+            raise ConnectionError("no route")
+
+        with patched(down), self.assertRaises(ConnectionError):
+            held.offers_all({"vps_id": "abc123"})
+        self.assertEqual(held.state(), "unreachable")
+
+
 class KeyTests(unittest.TestCase):
     def test_a_refused_key_says_so_and_leaves_the_source_waiting(self) -> None:
         held = _held(key="vpxm_wrong")

@@ -7,7 +7,7 @@ It comes with VPinFE and stays off until you enter your key.  It sends vpxmedia 
 ## What it does
 
 - **Offers files to pick from.**  The Online tab of Add and Replace lists what vpxmedia has for a slot, the main file first and its alternates after it.
-- **Fills what is missing.**  Where **Get media for new games** is on, a new game that has no file for a slot gets vpxmedia's, in the order set under **Media > Sources**.  A file you added is never replaced.
+
 
 To use it, sign in on vpxmedia, choose **API key** at the top, and paste the key into **Setup** or into the extension's page under **System > Extensions**.  To stop using it, remove the key there, or switch it off under **Media > Sources**.
 

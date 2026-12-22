@@ -29,7 +29,7 @@ Each file is checked against the size and checksum vpxmedia gives before it is k
 
 ## What it sends
 
-Searches go to `media.vpinplay.com` with your key, for the one game you are choosing media
+Searches are made when you open the Online tab of Add or Replace.  They go to `media.vpinplay.com` with your key, for the one game you are choosing media
 for.  A game marked Private is never asked about.  Files are downloaded from the same host with
 no key.  vpxmedia answers 300 searches an hour for a key, and VPinFE stops asking automatically
 at two thirds of that, and waits when vpxmedia says to.
