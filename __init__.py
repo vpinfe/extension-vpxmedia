@@ -9,6 +9,7 @@ from typing import Any
 from common.extensions.contract import Unavailable, may_fetch, why
 
 from . import client, sync
+from .library import RETRY_AFTER, Library
 
 logger = logging.getLogger("vpinfe.ext.vpxmedia")
 
@@ -46,7 +47,7 @@ def register(ctx: Any) -> None:
     ctx.sources.contribute(
         client.ID, "vpxmedia", sorted(client.KINDS),
         offers_all=held.offers_all, state=held.state,
-        roles=["search", "sync"], hosts=sorted(client.HOSTS), limits=client.LIMIT,
+        refresh=held.refresh, roles=["search", "fill", "sync"], hosts=sorted(client.HOSTS),
         automatic=[["automatic", "get_media_for_new_games"]],
         sends=ctx.t("sends"), url=client.SITE)
     syncing.resume()
@@ -59,6 +60,7 @@ class _Held:
         self._ctx = ctx
         self._refused = ""
         self._failed_at = 0.0
+        self._list = Library()
 
     def key(self) -> str:
         return str(self._ctx.config.get("api_key") or "").strip()
@@ -86,23 +88,64 @@ class _Held:
             return "unreachable"
         return "ready"
 
+    def refresh(self, config: object = None) -> bool:
+        """Read the list when none is held or the one held is a day old, for core to call.
+        True when the list changed.  A refused key, a wait the service asked for and a failed
+        read keep what is held and raise nothing."""
+        key = self.key()
+        if not key or key == self._refused or not may_fetch() or not self._list.due():
+            return False
+        try:
+            return self._read(key)
+        except Exception:  # noqa: BLE001 - a failed read keeps the list and is tried again
+            logger.debug("vpxmedia could not be read; will try again", exc_info=True)
+            return False
+
     def offers_all(self, who: dict) -> dict[str, list[dict[str, Any]]]:
+        """What the list holds for the game's VPS entry, by kind.  Answers from what is
+        held, and reads the list once if none is and the ask may fetch.  Raises Unavailable
+        where the list is wanted and cannot be had, so that reads as unasked, not as nothing."""
         vps_id = str(who.get("vps_id") or "").strip()
         key = self.key()
-        if not (vps_id and key and may_fetch()):
+        if not (vps_id and key) or key == self._refused:
             return {}
+        if not self._list.held():
+            if not may_fetch():
+                return {}
+            try:
+                if self._list.due():
+                    self._read(key)
+            except Unavailable:
+                pass
+            if not self._list.held():
+                if key == self._refused:
+                    return {}
+                raise Unavailable(self._ctx.t("error.unreachable"))
+        return client.offers_by_kind(
+            self._list.tables_for(vps_id),
+            lambda number: self._ctx.t("alternate", count=number))
+
+    def _read(self, key: str) -> bool:
         try:
-            tables = client.search(key, vps_id)
+            got = client.library(key, self._list.cursor, self._list.etag)
         except client.KeyRefused:
             self._refused = key
             logger.warning("vpxmedia did not accept the key")
-            return {}
+            raise Unavailable("key refused") from None
+        except client.Building as exc:
+            self._list.wait(exc.wait)
+            logger.info("vpxmedia asked for %.0f seconds before the list is asked for again",
+                        exc.wait)
+            raise
         except Exception:
             self._failed_at = time.monotonic()
+            self._list.wait(RETRY_AFTER)
             raise
         self._failed_at = 0.0
-        return client.offers_by_kind(
-            tables, lambda number: self._ctx.t("alternate", count=number))
+        if got is None:
+            self._list.unchanged()
+            return False
+        return self._list.apply(*got)
 
 
 class _Test:

@@ -1,15 +1,18 @@
-"""Protects: (b) the files vpxmedia offers, their kinds and their checks, as its API lists them."""
+"""Protects: (b) the files vpxmedia offers, their kinds and their checks, and a library list
+that is read once and kept current from what vpxmedia says changed."""
 
 from __future__ import annotations
 
+import time
 import unittest
 from types import SimpleNamespace
 
 import extensions.vpxmedia as extension
 from common import i18n
 from common.extensions.contract import Unavailable
+from common.online import sources
 from extensions.vpxmedia import client
-from extensions.vpxmedia.tests.fake_service import KEY, Service, patched
+from extensions.vpxmedia.tests.fake_service import KEY, Service, entry, patched
 
 
 def _held(key: str = KEY) -> extension._Held:
@@ -19,7 +22,16 @@ def _held(key: str = KEY) -> extension._Held:
             f"ext.vpxmedia.{name}", **values)))
 
 
-class SearchTests(unittest.TestCase):
+def _later(held: extension._Held, seconds: float = 24 * 60 * 60 + 1) -> None:
+    held._list.read_at -= seconds
+
+
+def _wheel(folder: str, vps_id: str, sha: str, also: list | None = None) -> dict:
+    return {"folder": folder, "name": folder, "vps_id": vps_id, "also": also or [],
+            "media": {"Wheel": [entry(f"{folder}.png", "image", main=True, sha1=sha)]}}
+
+
+class OffersTests(unittest.TestCase):
     def test_each_type_is_offered_as_the_kind_its_file_is(self) -> None:
         service = Service()
         with patched(service):
@@ -54,6 +66,13 @@ class SearchTests(unittest.TestCase):
         with patched(Service()):
             self.assertEqual(_held().offers_all({"vps_id": "zzz"}), {})
 
+    def test_a_game_is_matched_by_any_vps_id_the_library_gives_its_table(self) -> None:
+        with patched(Service()):
+            held = _held()
+            self.assertEqual(held.offers_all({"vps_id": "abc999"}),
+                             held.offers_all({"vps_id": "abc123"}))
+            self.assertTrue(held.offers_all({"vps_id": "abc999"}))
+
     def test_nothing_is_asked_without_a_key_or_a_vps_id(self) -> None:
         service = Service()
         with patched(service):
@@ -70,8 +89,115 @@ class SearchTests(unittest.TestCase):
             self.assertEqual(_held().offers_all({"vps_id": "abc123"}), {})
 
 
-class UnreachableTests(unittest.TestCase):
-    def test_a_connection_that_fails_marks_the_source_unreachable(self) -> None:
+class TheListTests(unittest.TestCase):
+    def test_every_game_is_answered_from_one_read_of_the_list(self) -> None:
+        service = Service(tables=[_wheel("a", "id1", "s1"), _wheel("b", "id2", "s2")])
+        held = _held()
+        with patched(service):
+            for vps_id in ("id1", "id2", "id1", "none"):
+                held.offers_all({"vps_id": vps_id})
+        self.assertEqual(len(service.lists()), 1)
+        url, headers = service.lists()[0]
+        self.assertIn("type=", url)
+        self.assertNotIn("since", url)
+        self.assertEqual(headers["Accept-Encoding"], "gzip")
+
+    def test_a_list_read_a_moment_ago_is_not_read_again(self) -> None:
+        service = Service()
+        held = _held()
+        with patched(service):
+            held.offers_all({"vps_id": "abc123"})
+            self.assertFalse(held.refresh(None))
+        self.assertEqual(len(service.lists()), 1)
+
+    def test_a_day_later_it_asks_what_changed_and_a_304_changes_nothing(self) -> None:
+        service = Service()
+        held = _held()
+        with patched(service):
+            held.offers_all({"vps_id": "abc123"})
+            _later(held)
+            self.assertFalse(held.refresh(None))
+        url, headers = service.lists()[1]
+        self.assertIn("since=c1", url)
+        self.assertEqual(headers["If-None-Match"], '"c1"')
+        self.assertFalse(held._list.due())
+
+    def test_a_changed_table_replaces_its_media_and_a_removed_one_is_dropped(self) -> None:
+        service = Service(tables=[_wheel("a", "id1", "s1"), _wheel("b", "id2", "s2")])
+        held = _held()
+        with patched(service):
+            held.offers_all({"vps_id": "id1"})
+            service.put(_wheel("a", "id1", "s1b"))
+            service.drop("b")
+            _later(held)
+            self.assertTrue(held.refresh(None))
+            self.assertEqual(held.offers_all({"vps_id": "id1"})["wheel"][0]["hash"], "s1b")
+            self.assertEqual(held.offers_all({"vps_id": "id2"}), {})
+        self.assertEqual(len(service.lists()), 2)
+
+    def test_a_table_new_to_the_library_is_found_after_the_next_read(self) -> None:
+        service = Service()
+        held = _held()
+        with patched(service):
+            self.assertEqual(held.offers_all({"vps_id": "new1"}), {})
+            service.put(_wheel("n", "new1", "sn"))
+            _later(held)
+            self.assertTrue(held.refresh(None))
+            self.assertTrue(held.offers_all({"vps_id": "new1"}))
+
+    def test_a_full_reply_replaces_what_was_held(self) -> None:
+        service = Service(tables=[_wheel("a", "id1", "s1"), _wheel("b", "id2", "s2")])
+        held = _held()
+        with patched(service):
+            held.offers_all({"vps_id": "id1"})
+            service.drop("b")
+            service.rebuilt = True
+            _later(held)
+            self.assertTrue(held.refresh(None))
+            self.assertEqual(held.offers_all({"vps_id": "id2"}), {})
+            self.assertTrue(held.offers_all({"vps_id": "id1"}))
+
+    def test_a_cached_only_ask_answers_from_the_list_and_never_reads_it(self) -> None:
+        service = Service()
+        held = _held()
+        with patched(service), sources.cached_only():
+            self.assertEqual(held.offers_all({"vps_id": "abc123"}), {})
+            self.assertFalse(held.refresh(None))
+        self.assertEqual(service.calls, [])
+        with patched(service):
+            held.offers_all({"vps_id": "abc123"})
+        with patched(service), sources.cached_only():
+            self.assertTrue(held.offers_all({"vps_id": "abc123"}))
+        self.assertEqual(len(service.lists()), 1)
+
+
+class WaitTests(unittest.TestCase):
+    def test_a_list_the_service_is_building_is_not_an_answer_and_is_not_asked_again_early(
+            self) -> None:
+        service = Service()
+        service.busy = (503, "120")
+        held = _held()
+        with patched(service):
+            with self.assertRaises(Unavailable):
+                held.offers_all({"vps_id": "abc123"})
+            with self.assertRaises(Unavailable):
+                held.offers_all({"vps_id": "abc123"})
+            self.assertEqual(held.state(), "ready")
+        self.assertEqual(len(service.lists()), 1)
+        self.assertGreater(held._list.not_before - time.monotonic(), 100)
+
+    def test_a_wait_after_the_list_is_held_keeps_the_list_and_flags_nothing(self) -> None:
+        service = Service()
+        held = _held()
+        with patched(service):
+            held.offers_all({"vps_id": "abc123"})
+            service.busy = (429, "60")
+            _later(held)
+            self.assertFalse(held.refresh(None))
+            self.assertTrue(held.offers_all({"vps_id": "abc123"}))
+            self.assertEqual(held.state(), "ready")
+
+    def test_a_failed_read_is_tried_again_only_after_a_pause(self) -> None:
         held = _held()
 
         def down(url: str, **_: object) -> None:
@@ -80,14 +206,21 @@ class UnreachableTests(unittest.TestCase):
         with patched(down), self.assertRaises(ConnectionError):
             held.offers_all({"vps_id": "abc123"})
         self.assertEqual(held.state(), "unreachable")
+        service = Service()
+        with patched(service), self.assertRaises(Unavailable):
+            held.offers_all({"vps_id": "abc123"})
+        self.assertEqual(service.calls, [])
 
 
 class KeyTests(unittest.TestCase):
     def test_a_refused_key_says_so_and_leaves_the_source_waiting(self) -> None:
         held = _held(key="vpxm_wrong")
-        with patched(Service()):
+        service = Service()
+        with patched(service):
+            self.assertEqual(held.offers_all({"vps_id": "abc123"}), {})
             self.assertEqual(held.offers_all({"vps_id": "abc123"}), {})
             self.assertEqual(held.state(), "needs_setup")
+        self.assertEqual(len(service.lists()), 1)
 
     def test_checking_a_refused_key_gives_the_line_a_person_reads(self) -> None:
         with patched(Service()), self.assertRaises(ValueError) as caught:

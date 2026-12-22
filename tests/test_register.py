@@ -61,7 +61,7 @@ class RegisterTests(unittest.TestCase):
             source = sources.get("vpxmedia")
         assert source is not None
         self.assertEqual(source.name, "vpxmedia")
-        self.assertEqual(source.roles, frozenset({"search", "sync"}))
+        self.assertEqual(source.roles, frozenset({"search", "fill", "sync"}))
         self.assertIn("wheel", source.kinds)
         self.assertNotIn("backglass", source.kinds)
 

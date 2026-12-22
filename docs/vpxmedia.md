@@ -16,7 +16,15 @@ VPinFE never asks for your vpxmedia password.
 ## Which games it has media for
 
 A game needs a VPS match, because vpxmedia files its media under the VPS id.  A game without
-one shows nothing from vpxmedia.
+one shows nothing from vpxmedia.  A table vpxmedia lists under more than one VPS id is found by
+any of them.
+
+## Filling and newer files
+
+vpxmedia fills the empty slots of games as they are added, when **Get Media for New Games** is
+on, and **Fill Them Now** on Media > Sources fills the games already in the library.  It never
+replaces a file on its own.  A file VPinFE placed from vpxmedia is offered as newer when
+vpxmedia lists a different file in its place.
 
 ## Which kinds
 
@@ -29,10 +37,13 @@ Each file is checked against the size and checksum vpxmedia gives before it is k
 
 ## What it sends
 
-Searches are made when you open the Online tab of Add or Replace.  They go to `media.vpinplay.com` with your key, for the one game you are choosing media
-for.  A game marked Private is never asked about.  Files are downloaded from the same host with
-no key.  vpxmedia answers 300 searches an hour for a key, and VPinFE stops asking automatically
-at two thirds of that, and waits when vpxmedia says to.
+VPinFE asks vpxmedia for its whole library list once when it starts, and once a day after
+that for only what changed.  The request carries your key and nothing about your tables: VPinFE
+matches your games to the list on this device, by their VPS ids.  A game marked Private is never
+looked up.  Files are downloaded from the same host with no key, one at a time.  When vpxmedia
+asks VPinFE to wait, it waits, and keeps the list it has.
+
+vpxmedia answers 60 list requests an hour for a key, which is far more than this uses.
 
 ## Reviewing a library on vpxmedia
 

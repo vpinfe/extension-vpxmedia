@@ -1,4 +1,5 @@
-"""The vpxmedia web service: the key check and the search, as its published API describes."""
+"""The vpxmedia web service: the key check and the whole-library list, as its published API
+describes."""
 
 from __future__ import annotations
 
@@ -12,8 +13,10 @@ HOST = "media.vpinplay.com"
 SITE = f"https://{HOST}"
 API = f"{SITE}/api/v1"
 HOSTS = frozenset({HOST})
-# Searches an hour the service allows an account.
-LIMIT = 300
+# What a wait the service asks for may be at most, so a bad header cannot park the list for days.
+LONGEST_WAIT = 24 * 60 * 60
+# The wait taken where the service says to wait and gives no time.
+UNSAID_WAIT = 10 * 60
 AGENT = "vpinfe-vpxmedia/1.0"
 SEND_TIMEOUT = 120
 VERSION = "1.0"
@@ -45,6 +48,15 @@ class Gone(Unavailable):
 
 class Conflict(Unavailable):
     """The scan is in a state that cannot give this: no plan yet, or already pulled."""
+
+
+class Building(Unavailable):
+    """The service asked for the list to be tried again later: it is building it (503) or the
+    account asked too often (429).  `wait` is the seconds it named."""
+
+    def __init__(self, message: str, wait: float) -> None:
+        super().__init__(message)
+        self.wait = wait
 
 
 def _headers(key: str) -> dict[str, str]:
@@ -92,13 +104,44 @@ def me(key: str) -> dict:
     return _answer(key, "/me")
 
 
-def search(key: str, vps_id: str) -> list[dict]:
-    """The tables vpxmedia holds for one VPS id, each as the service lists it."""
+def library(key: str, cursor: str = "", etag: str = "") -> tuple[dict, str] | None:
+    """The whole list, or with `cursor` what changed since the reply that gave it, and the
+    reply's ETag.  None where the service answers 304: nothing changed.  Raises KeyRefused on
+    a 401, Building where it asks for a wait, and Unavailable where it gave nothing readable."""
     from urllib.parse import quote
 
-    found = _answer(key, f"/media?vps_id={quote(vps_id, safe='')}")
-    tables = found.get("tables") if isinstance(found, dict) else None
-    return [one for one in tables if isinstance(one, dict)] if isinstance(tables, list) else []
+    path = f"{API}/library?type={','.join(TYPES)}"
+    if cursor:
+        path += f"&since={quote(cursor, safe='')}"
+    headers = {**_headers(key), "Accept-Encoding": "gzip"}
+    if etag:
+        headers["If-None-Match"] = etag
+    response = get_response(path, headers=headers)
+    try:
+        if response.status_code == 304:
+            return None
+        if response.status_code == 401:
+            raise KeyRefused()
+        if response.status_code in (429, 503):
+            raise Building(_said(response), _waited(response))
+        if response.status_code >= 400:
+            raise Unavailable(_said(response))
+        body = response.json()
+        if not (isinstance(body, dict) and isinstance(body.get("tables"), list)):
+            raise Unavailable(str(response.status_code))
+        return body, str(response.headers.get("ETag") or "")
+    except ValueError as exc:
+        raise Unavailable(why(exc)) from None
+    finally:
+        response.close()
+
+
+def _waited(response: Any) -> float:
+    try:
+        said = float(response.headers.get("Retry-After"))
+    except (TypeError, ValueError):
+        return UNSAID_WAIT
+    return min(max(said, 1.0), LONGEST_WAIT)
 
 
 def offers_by_kind(tables: list[dict], alternate: Callable[[int], str]

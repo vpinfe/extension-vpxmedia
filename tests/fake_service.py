@@ -1,4 +1,4 @@
-"""A stand-in for the vpxmedia service that answers as its published API describes (spec 1.5)."""
+"""A stand-in for the vpxmedia service that answers as its published API describes (spec 1.6)."""
 
 from __future__ import annotations
 
@@ -15,7 +15,7 @@ def entry(name: str, kind: str, *, main: bool = False, sha1: str = "", size: int
 
 
 TABLES = [{"folder": "Attack from Mars (Bally 1995)", "name": "Attack from Mars",
-           "vps_id": "abc123", "media": {
+           "vps_id": "abc123", "also": ["abc999"], "media": {
                "Wheel": [entry("wheel.png", "image", main=True), entry("wheel2.png", "image"),
                          entry("wheel3.png", "image")],
                "Topper": [entry("topper.png", "image", main=True),
@@ -37,16 +37,38 @@ class Reply:
 
 
 class Service:
-    """Records every call so a test can say what was sent and where."""
+    """Records every call so a test can say what was sent and where.  `library` keeps the
+    tables by folder; `put` and `drop` change them as the service would, each moving the
+    cursor, and `busy` answers the list with that status and a Retry-After."""
 
     def __init__(self, key: str = KEY, tables: list | None = None) -> None:
-        self.key, self.tables = key, TABLES if tables is None else tables
+        self.key = key
         self.calls: list[tuple[str, dict]] = []
         self.posts: list[tuple[str, Any, dict]] = []
         self.scan: dict[str, Any] = {}
         self.status = "matched"
         self.items: list[dict] = []
         self.reports: list[dict] = []
+        self.library: dict[str, dict] = {}
+        self.version = 1
+        self._log: list[tuple[int, str, dict | None]] = []
+        self.busy: tuple[int, str] | None = None
+        self.rebuilt = False
+        for one in TABLES if tables is None else tables:
+            self.library[str(one["folder"])] = one
+
+    def put(self, table: dict) -> None:
+        self.version += 1
+        self.library[str(table["folder"])] = table
+        self._log.append((self.version, str(table["folder"]), table))
+
+    def drop(self, folder: str) -> None:
+        self.version += 1
+        self.library.pop(folder, None)
+        self._log.append((self.version, folder, None))
+
+    def lists(self) -> list[tuple[str, dict]]:
+        return [call for call in self.calls if "/api/v1/library" in call[0]]
 
     def __call__(self, url: str, *, timeout: int = 15, headers: dict | None = None) -> Reply:
         sent = dict(headers or {})
@@ -56,12 +78,29 @@ class Service:
         parts = urlsplit(url)
         if parts.path == "/api/v1/me":
             return Reply(200, {"user": "someone", "role": "member", "server_version": "1",
-                               "spec_version": "1.5", "formats": [], "standard_types": []})
+                               "spec_version": "1.6", "formats": [], "standard_types": []})
         if parts.path.startswith("/api/v1/scans/"):
             return self._scan(parts.path.split("/")[4:])
-        found = parse_qs(parts.query).get("vps_id", [""])[0]
-        match = [one for one in self.tables if one["vps_id"] == found]
-        return Reply(200, {"tables": match, "more": False})
+        if parts.path != "/api/v1/library":
+            return Reply(404, {"error": "not found"})
+        if self.busy:
+            status, wait = self.busy
+            return Reply(status, {"error": "building"}, {"Retry-After": wait})
+        etag = f'"c{self.version}"'
+        if sent.get("If-None-Match") == etag:
+            return Reply(304, {}, {"ETag": etag})
+        since = parse_qs(parts.query).get("since", [""])[0]
+        known = since[1:].isdigit() and since.startswith("c") and not self.rebuilt
+        if not known:
+            return Reply(200, {"cursor": f"c{self.version}", "full": True,
+                               "tables": list(self.library.values()), "removed": []},
+                         {"ETag": etag})
+        after = int(since[1:])
+        changed = {folder: table for number, folder, table in self._log if number > after}
+        return Reply(200, {"cursor": f"c{self.version}", "full": False,
+                           "tables": [one for one in changed.values() if one],
+                           "removed": [folder for folder, one in changed.items() if not one]},
+                     {"ETag": etag})
 
 
     def post(self, url: str, payload: Any = None, *, timeout: int = 15,
