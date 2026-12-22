@@ -1,4 +1,4 @@
-"""vpxmedia: the media library at media.vpinplay.com, as an Online source that needs a key."""
+"""VPXMedia: the media library at media.vpinplay.com, as an Online source that needs a key."""
 
 from __future__ import annotations
 
@@ -45,7 +45,7 @@ def register(ctx: Any) -> None:
                  lambda: [] if held.key() else [{"kind": "needs_key", "count": 1,
                                                  "token": "no_key"}])
     ctx.sources.contribute(
-        client.ID, "vpxmedia", sorted(client.KINDS),
+        client.ID, "VPXMedia", sorted(client.KINDS),
         offers_all=held.offers_all, state=held.state,
         refresh=held.refresh, roles=["search", "fill", "sync"], hosts=sorted(client.HOSTS),
         automatic=[["automatic", "get_media_for_new_games"]],
@@ -88,7 +88,7 @@ class _Held:
                 if self._list.due():
                     self._read(key)
             except Exception:  # noqa: BLE001 - the hourly refresh asks again
-                logger.debug("vpxmedia could not be read yet", exc_info=True)
+                logger.debug("VPXMedia could not be read yet", exc_info=True)
 
         self.reading = threading.Thread(target=read, name="vpxmedia-list", daemon=True)
         self.reading.start()
@@ -114,7 +114,7 @@ class _Held:
         try:
             return self._read(key)
         except Exception:  # noqa: BLE001 - a failed read keeps the list and is tried again
-            logger.debug("vpxmedia could not be read; will try again", exc_info=True)
+            logger.debug("VPXMedia could not be read; will try again", exc_info=True)
             return False
 
     def offers_all(self, who: dict) -> dict[str, list[dict[str, Any]]]:
@@ -150,11 +150,11 @@ class _Held:
             got = client.library(key, self._list.cursor, self._list.etag)
         except client.KeyRefused:
             self._refused = key
-            logger.warning("vpxmedia did not accept the key")
+            logger.warning("VPXMedia did not accept the key")
             raise Unavailable(self._ctx.t("error.refused")) from None
         except client.Building as exc:
             self._list.wait(exc.wait)
-            logger.info("vpxmedia asked for %.0f seconds before the list is asked for again",
+            logger.info("VPXMedia asked for %.0f seconds before the list is asked for again",
                         exc.wait)
             raise
         except Exception:
@@ -214,7 +214,7 @@ class _SetKey:
 
 
 class _Review:
-    """Review on vpxmedia: the one button of Sync."""
+    """Review on VPXMedia: the one button of Sync."""
 
     def __init__(self, held: _Held, syncing: sync.Sync) -> None:
         self._held = held

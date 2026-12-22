@@ -1,4 +1,4 @@
-"""A stand-in for the vpxmedia service that answers as its published API describes (spec 1.6)."""
+"""A stand-in for the VPXMedia service that answers as its published API describes (spec 1.6)."""
 
 from __future__ import annotations
 

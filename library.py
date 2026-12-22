@@ -1,4 +1,4 @@
-"""The whole vpxmedia library as this process holds it: every table with its media, found by
+"""The whole VPXMedia library as this process holds it: every table with its media, found by
 the VPS id of a game."""
 
 from __future__ import annotations

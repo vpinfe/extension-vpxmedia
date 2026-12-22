@@ -1,5 +1,5 @@
-"""Protects: (b) the files vpxmedia offers, their kinds and their checks, and a library list
-that is read once and kept current from what vpxmedia says changed."""
+"""Protects: (b) the files VPXMedia offers, their kinds and their checks, and a library list
+that is read once and kept current from what VPXMedia says changed."""
 
 from __future__ import annotations
 
@@ -236,7 +236,7 @@ class KeyTests(unittest.TestCase):
         with patched(Service()), self.assertRaises(ValueError) as caught:
             _held().verify("vpxm_wrong")
         self.assertEqual(str(caught.exception),
-                         "vpxmedia didn't accept this key.  Check it, or get a new one.")
+                         "VPXMedia didn't accept this key.  Check it, or get a new one.")
 
     def test_a_service_that_does_not_answer_gives_the_line_for_no_answer(self) -> None:
         def down(url, **_):
@@ -245,7 +245,7 @@ class KeyTests(unittest.TestCase):
         with patched(down), self.assertRaises(Unavailable) as caught:
             _held().verify(KEY)
         self.assertEqual(str(caught.exception),
-                         "Couldn't reach vpxmedia.  Check this device's internet connection.")
+                         "Couldn't reach VPXMedia.  Check this device's internet connection.")
 
     def test_a_good_key_is_accepted(self) -> None:
         with patched(Service()):

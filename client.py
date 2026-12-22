@@ -1,4 +1,4 @@
-"""The vpxmedia web service: the key check and the whole-library list, as its published API
+"""The VPXMedia web service: the key check and the whole-library list, as its published API
 describes."""
 
 from __future__ import annotations
@@ -21,7 +21,7 @@ AGENT = "vpinfe-vpxmedia/1.0"
 SEND_TIMEOUT = 120
 VERSION = "1.0"
 
-# vpxmedia type -> the file's own `kind` -> VPinFE kind. A type or a kind not listed is not
+# VPXMedia type -> the file's own `kind` -> VPinFE kind. A type or a kind not listed is not
 # offered.
 TYPES: dict[str, dict[str, str]] = {
     "Wheel": {"image": "wheel"},
@@ -181,7 +181,7 @@ def _offer(one: dict) -> dict[str, Any] | None:
             "hash": digest, "hash_algorithm": "sha1", "version": digest}
 
 
-# VPinFE kind -> the type vpxmedia knows it by, for what Sync lists.
+# VPinFE kind -> the type VPXMedia knows it by, for what Sync lists.
 SYNC_TYPES: dict[str, str] = {kind: named for named, files in TYPES.items()
                               for kind in files.values()}
 

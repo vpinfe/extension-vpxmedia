@@ -1,4 +1,4 @@
-"""Sync: the library is listed on vpxmedia, the person reviews it there, and what they chose
+"""Sync: the library is listed on VPXMedia, the person reviews it there, and what they chose
 comes back to be saved.
 
 The listing is built and the plan written by core, which keeps a game marked Private out of
@@ -25,7 +25,7 @@ logger = logging.getLogger("vpinfe.ext.vpxmedia.sync")
 
 PENDING = "sync_pending"
 KIND = "sync"
-# Seconds between asks of vpxmedia while the person reviews, and how long a review is kept.
+# Seconds between asks of VPXMedia while the person reviews, and how long a review is kept.
 POLL = 5.0
 SLOW_POLL = 30.0
 SLOW_AFTER = 600.0
@@ -38,7 +38,7 @@ NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9 ._-]{0,39}")
 
 
 def default_profile() -> str:
-    """This device's name, as vpxmedia accepts a library name."""
+    """This device's name, as VPXMedia accepts a library name."""
     try:
         name = socket.gethostname().split(".")[0]
     except OSError:
@@ -84,7 +84,7 @@ class Sync:
         try:
             known = self._ctx.games.sync_known(str(held.get("token") or ""))
         except Exception:  # noqa: BLE001 - a start-up that fails must not take the extension out
-            logger.warning("vpxmedia could not check the waiting review", exc_info=True)
+            logger.warning("VPXMedia could not check the waiting review", exc_info=True)
             return
         if not known:
             self._keep(None)
@@ -92,7 +92,7 @@ class Sync:
         try:
             self.start()
         except Exception:  # noqa: BLE001
-            logger.warning("vpxmedia could not pick the waiting review up", exc_info=True)
+            logger.warning("VPXMedia could not pick the waiting review up", exc_info=True)
 
     # -- the job -------------------------------------------------------------------
 
@@ -199,7 +199,7 @@ class Sync:
             client.report(key, str(held["scan_id"]), done["items"])
         except Exception as exc:  # noqa: BLE001 - the files are saved; say the report is not
             review = str(held.get("review_url") or "")
-            job.add_item("other", "vpxmedia", state="failed", error=why(exc), link=review,
+            job.add_item("other", "VPXMedia", state="failed", error=why(exc), link=review,
                          section=self._ctx.t("sync.section.report"))
         self._keep(None)
         counts = done["counts"]

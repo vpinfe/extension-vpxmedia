@@ -1,4 +1,4 @@
-"""Protects: (a) a review waiting on vpxmedia survives a restart; only the chosen files go on."""
+"""Protects: (a) a review waiting on VPXMedia survives a restart; only the chosen files go on."""
 
 from __future__ import annotations
 

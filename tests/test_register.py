@@ -54,13 +54,19 @@ def _context(official: bool, name: str = "vpxmedia", key: str = "") -> SimpleNam
         sources=ExtensionSources(name, ("games:read",), (reach.LIBRARY,), official=official))
 
 
+def _status() -> str:
+    source = sources.get("vpxmedia")
+    assert source is not None
+    return source.status()
+
+
 class RegisterTests(unittest.TestCase):
     def test_the_official_extension_registers_under_the_kept_id(self) -> None:
         with only():
             extension.register(_context(official=True))
             source = sources.get("vpxmedia")
         assert source is not None
-        self.assertEqual(source.name, "vpxmedia")
+        self.assertEqual(source.name, "VPXMedia")
         self.assertEqual(source.roles, frozenset({"search", "fill", "sync"}))
         self.assertIn("wheel", source.kinds)
         self.assertNotIn("backglass", source.kinds)
@@ -79,10 +85,10 @@ class RegisterTests(unittest.TestCase):
         with only():
             without = _context(official=True)
             extension.register(without)
-            self.assertEqual(sources.get("vpxmedia").status(), sources.NEEDS_SETUP)
+            self.assertEqual(_status(), sources.NEEDS_SETUP)
         with only():
             extension.register(_context(official=True, key="vpxm_abc"))
-            self.assertEqual(sources.get("vpxmedia").status(), sources.READY)
+            self.assertEqual(_status(), sources.READY)
 
 
 class NeedsTests(unittest.TestCase):
@@ -111,7 +117,7 @@ class NeedsTests(unittest.TestCase):
                               side_effect=extension.client.KeyRefused()), \
                     self.assertRaises(ValueError):
                 ctx.ui.actions["test"].run({})
-            self.assertEqual(sources.get("vpxmedia").status(), sources.NEEDS_SETUP)
+            self.assertEqual(_status(), sources.NEEDS_SETUP)
 
 if __name__ == "__main__":
     unittest.main()
