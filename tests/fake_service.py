@@ -42,6 +42,11 @@ class Service:
     def __init__(self, key: str = KEY, tables: list | None = None) -> None:
         self.key, self.tables = key, TABLES if tables is None else tables
         self.calls: list[tuple[str, dict]] = []
+        self.posts: list[tuple[str, Any, dict]] = []
+        self.scan: dict[str, Any] = {}
+        self.status = "matched"
+        self.items: list[dict] = []
+        self.reports: list[dict] = []
 
     def __call__(self, url: str, *, timeout: int = 15, headers: dict | None = None) -> Reply:
         sent = dict(headers or {})
@@ -52,12 +57,59 @@ class Service:
         if parts.path == "/api/v1/me":
             return Reply(200, {"user": "someone", "role": "member", "server_version": "1",
                                "spec_version": "1.5", "formats": [], "standard_types": []})
+        if parts.path.startswith("/api/v1/scans/"):
+            return self._scan(parts.path.split("/")[4:])
         found = parse_qs(parts.query).get("vps_id", [""])[0]
         match = [one for one in self.tables if one["vps_id"] == found]
         return Reply(200, {"tables": match, "more": False})
 
 
+    def post(self, url: str, payload: Any = None, *, timeout: int = 15,
+             headers: dict | None = None) -> Reply:
+        """`POST /scans` and `POST /scans/<id>/report`, as spec 1.5 has them."""
+        sent = dict(headers or {})
+        self.posts.append((url, payload, sent))
+        if sent.get("Authorization") != f"Bearer {self.key}":
+            return Reply(401, {"error": "invalid key"})
+        parts = urlsplit(url).path.split("/")[3:]
+        if parts == ["scans"]:
+            if not (payload.get("format") == 1 and payload.get("profile")
+                    and payload.get("tables")):
+                return Reply(400, {"error": "bad scan"})
+            self.scan = {"id": "scan1", "payload": payload}
+            return Reply(200, {"scan_id": "scan1", "status": "matched",
+                               "profile": payload["profile"], "other_client": False,
+                               "summary": {},
+                               "review_url": "https://media.vpinplay.com/review/scan1"})
+        if len(parts) == 3 and parts[2] == "report":
+            self.reports.append(payload)
+            self.status = "done"
+            return Reply(200, {"scan_id": parts[1], "status": "done", "counts": {}})
+        return Reply(404, {"error": "no such call"})
+
+    def _scan(self, parts: list[str]) -> Reply:
+        if not self.scan or parts[0] != self.scan["id"]:
+            return Reply(404, {"error": "no such scan"})
+        if len(parts) == 1:
+            return Reply(200, {"scan_id": parts[0], "status": self.status})
+        if parts[1] == "plan":
+            if self.status != "selected":
+                return Reply(409, {"error": "not sent yet"})
+            return Reply(200, {"scan_id": parts[0], "time": "now", "items": self.items,
+                               "skipped": []})
+        return Reply(404, {"error": "no such call"})
+
+
 def patched(service: Any) -> Any:
+    from contextlib import ExitStack, contextmanager
     from unittest.mock import patch
 
-    return patch("extensions.vpxmedia.client.get_response", service)
+    @contextmanager
+    def both() -> Any:
+        with ExitStack() as stack:
+            stack.enter_context(patch("extensions.vpxmedia.client.get_response", service))
+            if hasattr(service, "post"):
+                stack.enter_context(patch("extensions.vpxmedia.client.post_response", service.post))
+            yield service
+
+    return both()

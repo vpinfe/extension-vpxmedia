@@ -34,6 +34,28 @@ for.  A game marked Private is never asked about.  Files are downloaded from the
 no key.  vpxmedia answers 300 searches an hour for a key, and VPinFE stops asking automatically
 at two thirds of that, and waits when vpxmedia says to.
 
+## Reviewing a library on vpxmedia
+
+**Review on vpxmedia**, on the extension's page, lists your library on vpxmedia so you can choose
+its media there, on the website.  Name the library under **This library's name on vpxmedia**;
+it starts as this device's name.  Press the button and a job waits with an **Open** button that
+goes to the review.  Choose what you want there and press Send to cabinet; VPinFE then saves
+the files you chose as one job, and **Undo** on that job puts the whole run back.
+
+A file you chose to replace is copied into **Backups** first.  A file that has changed or been
+filled since the list was made is left as it is, and the job says so.  Nothing is replaced that
+you did not choose and send.
+
+The review waits up to a day, does not hold up other jobs, and is picked up again after a
+restart.  Stopping the job forgets it.
+
+### What a review sends
+
+Each table's folder and file names and a fingerprint of each media file, never the files
+themselves.  A game marked Private is never sent.  A library of more than 5,000 tables, or a
+list over 5 MB, sends nothing and says so; a table with more than 200 media files, or a folder
+name vpxmedia cannot take, is left out and named in the job.
+
 ## Order
 
 Where a game has files from several sources, the order under **Media > Sources** decides which

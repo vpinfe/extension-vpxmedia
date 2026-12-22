@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Any
 
-from common.extensions.contract import Unavailable, get_response, why
+from common.extensions.contract import Unavailable, get_response, post_response, why
 
 ID = "vpxmedia"
 HOST = "media.vpinplay.com"
@@ -15,6 +15,8 @@ HOSTS = frozenset({HOST})
 # Searches an hour the service allows an account.
 LIMIT = 300
 AGENT = "vpinfe-vpxmedia/1.0"
+SEND_TIMEOUT = 120
+VERSION = "1.0"
 
 # vpxmedia type -> the file's own `kind` -> VPinFE kind. A type or a kind not listed is not
 # offered.
@@ -37,17 +39,26 @@ class KeyRefused(Exception):  # noqa: N818
     """The service answered 401: the key is wrong, replaced or disabled."""
 
 
+class Gone(Unavailable):
+    """The service no longer has what was asked for: a scan it has let go of."""
+
+
+class Conflict(Unavailable):
+    """The scan is in a state that cannot give this: no plan yet, or already pulled."""
+
+
 def _headers(key: str) -> dict[str, str]:
     return {"Authorization": f"Bearer {key.strip()}", "User-Agent": AGENT}
 
 
-def _answer(key: str, path: str) -> Any:
-    """The JSON of one call. Raises KeyRefused on a 401 and Unavailable where the service
-    gave nothing readable; a wait it asks for raises core's HostQuietError."""
-    response = get_response(f"{API}{path}", headers=_headers(key))
+def _read(response: Any) -> Any:
     try:
         if response.status_code == 401:
             raise KeyRefused()
+        if response.status_code in (404, 410):
+            raise Gone(_said(response))
+        if response.status_code == 409:
+            raise Conflict(_said(response))
         if response.status_code >= 400:
             raise Unavailable(_said(response))
         return response.json()
@@ -55,6 +66,18 @@ def _answer(key: str, path: str) -> Any:
         raise Unavailable(why(exc)) from None
     finally:
         response.close()
+
+
+def _answer(key: str, path: str) -> Any:
+    """The JSON of one call. Raises KeyRefused on a 401 and Unavailable where the service
+    gave nothing readable; a wait it asks for raises core's HostQuietError."""
+    return _read(get_response(f"{API}{path}", headers=_headers(key)))
+
+
+def _send(key: str, path: str, payload: Any) -> Any:
+    """`_answer` for a POST with a JSON body."""
+    return _read(post_response(f"{API}{path}", payload, headers=_headers(key),
+                               timeout=SEND_TIMEOUT))
 
 
 def _said(response: Any) -> str:
@@ -113,3 +136,31 @@ def _offer(one: dict) -> dict[str, Any] | None:
     name = one.get("name")
     return {"url": url, "name": name if isinstance(name, str) else "", "bytes": length,
             "hash": digest, "hash_algorithm": "sha1", "version": digest}
+
+
+# VPinFE kind -> the type vpxmedia knows it by, for what Sync lists.
+SYNC_TYPES: dict[str, str] = {kind: named for named, files in TYPES.items()
+                              for kind in files.values()}
+
+
+def open_scan(key: str, payload: dict) -> dict:
+    """Send a listing. Answers `{scan_id, status, review_url, ...}`."""
+    return _send(key, "/scans", payload)
+
+
+def scan_state(key: str, scan_id: str) -> dict:
+    return _answer(key, f"/scans/{_part(scan_id)}")
+
+
+def plan(key: str, scan_id: str) -> dict:
+    return _answer(key, f"/scans/{_part(scan_id)}/plan")
+
+
+def report(key: str, scan_id: str, items: list[dict]) -> dict:
+    return _send(key, f"/scans/{_part(scan_id)}/report", {"items": items})
+
+
+def _part(value: str) -> str:
+    from urllib.parse import quote
+
+    return quote(str(value), safe="")

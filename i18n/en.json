@@ -21,5 +21,22 @@
   "action.set_key.confirm": "Use This Key",
   "set_key.done": "vpxmedia is on",
   "need.needs_key.label": "vpxmedia Needs a Key",
-  "need.needs_key.says": "Paste your key to find media for your tables on vpxmedia"
+  "need.needs_key.says": "Paste your key to find media for your tables on vpxmedia",
+  "settings.profile.label": "This library's name on vpxmedia",
+  "settings.profile.help": "How this library is listed when you review it on vpxmedia",
+  "error.profile": "Use 1 to 40 letters, digits, spaces, dots, dashes or underscores",
+  "action.sync.label": "Review on vpxmedia",
+  "action.sync.description": "Sends your tables' folder and file names and fingerprints of their media files, never the files themselves.  Private games are never sent.",
+  "action.sync.confirm": "Review on vpxmedia",
+  "sync.title": "Sync with vpxmedia",
+  "sync.review": "Review on vpxmedia",
+  "sync.open": "Open",
+  "sync.listing": "Listing your tables",
+  "sync.waiting": "Waiting for you on vpxmedia",
+  "sync.saving": "Saving what you chose",
+  "sync.busy": "Waiting for other media work to finish",
+  "sync.section.left": "Not listed",
+  "sync.section.report": "Report to vpxmedia",
+  "sync.left_out.files": "Has more than 200 media files",
+  "sync.left_out.name": "Folder name vpxmedia can't take"
 }

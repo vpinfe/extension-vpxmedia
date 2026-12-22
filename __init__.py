@@ -8,7 +8,7 @@ from typing import Any
 
 from common.extensions.contract import Unavailable, may_fetch, why
 
-from . import client
+from . import client, sync
 
 logger = logging.getLogger("vpinfe.ext.vpxmedia")
 
@@ -25,20 +25,31 @@ def register(ctx: Any) -> None:
         if key:
             held.verify(key)
 
-    ctx.ui.settings([{"key": "api_key", "type": "secret"}], check=check)
+    def check_settings(values: dict) -> None:
+        check(values)
+        name = " ".join(str(values.get("profile") or "").split())
+        if name and not sync.valid_profile(name):
+            raise ValueError(ctx.t("error.profile"))
+
+    ctx.ui.settings([{"key": "api_key", "type": "secret"},
+                     {"key": "profile", "type": "string", "default": sync.default_profile()}],
+                    check=check_settings)
     ctx.ui.link("get_key", client.SITE)
     ctx.ui.action("test", _Test(held), icon="wifi", tier="library")
     ctx.ui.action("forget_key", _Forget(ctx), icon="lock", tier="library")
     ctx.ui.action("set_key", _SetKey(held), icon="lock", tier="library")
+    syncing = sync.Sync(ctx, held)
+    ctx.ui.action("sync", _Review(held, syncing), icon="sync", tier="library")
     ctx.ui.needs({"needs_key": {"action": "set_key", "tone": "accent"}},
                  lambda: [] if held.key() else [{"kind": "needs_key", "count": 1,
                                                  "token": "no_key"}])
     ctx.sources.contribute(
         client.ID, "vpxmedia", sorted(client.KINDS),
         offers_all=held.offers_all, state=held.state,
-        roles=["search"], hosts=sorted(client.HOSTS), limits=client.LIMIT,
+        roles=["search", "sync"], hosts=sorted(client.HOSTS), limits=client.LIMIT,
         automatic=[["automatic", "get_media_for_new_games"]],
         sends=ctx.t("sends"), url=client.SITE)
+    syncing.resume()
 
 
 class _Held:
@@ -63,6 +74,9 @@ class _Held:
             raise Unavailable(self._ctx.t("error.unreachable")) from None
         self._refused = ""
         self._failed_at = 0.0
+
+    def mark_refused(self) -> None:
+        self._refused = self.key()
 
     def state(self) -> str:
         key = self.key()
@@ -146,3 +160,22 @@ class _SetKey:
         self._held.verify(key)
         self._held._ctx.config.set("api_key", key)
         return self._held._ctx.t("set_key.done")
+
+
+class _Review:
+    """Review on vpxmedia: the one button of Sync."""
+
+    def __init__(self, held: _Held, syncing: sync.Sync) -> None:
+        self._held = held
+        self._sync = syncing
+
+    def ask(self, step: str) -> dict:
+        ctx = self._held._ctx
+        if not self._held.key():
+            return {"help": ctx.t("action.sync.description"), "ready": False,
+                    "reason": ctx.t("test.no_key"), "confirm": ctx.t("action.sync.confirm")}
+        return {"help": ctx.t("action.sync.description"), "confirm": ctx.t("action.sync.confirm")}
+
+    def run(self, values: dict) -> dict:
+        job = self._sync.start()
+        return {"job_id": job.id}
