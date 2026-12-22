@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import threading
 import time
 from typing import Any
 
@@ -61,6 +62,8 @@ class _Held:
         self._refused = ""
         self._failed_at = 0.0
         self._list = Library()
+        self._turn = threading.Lock()
+        self.reading: threading.Thread | None = None
 
     def key(self) -> str:
         return str(self._ctx.config.get("api_key") or "").strip()
@@ -76,6 +79,20 @@ class _Held:
             raise Unavailable(self._ctx.t("error.unreachable")) from None
         self._refused = ""
         self._failed_at = 0.0
+        self._read_soon(key)
+
+    def _read_soon(self, key: str) -> None:
+        """Read the list now that a key is accepted, so what it holds is counted before the
+        next hourly wake.  The key is passed in because the setting may not be saved yet."""
+        def read() -> None:
+            try:
+                if self._list.due():
+                    self._read(key)
+            except Exception:  # noqa: BLE001 - the hourly refresh asks again
+                logger.debug("vpxmedia could not be read yet", exc_info=True)
+
+        self.reading = threading.Thread(target=read, name="vpxmedia-list", daemon=True)
+        self.reading.start()
 
     def mark_refused(self) -> None:
         self._refused = self.key()
@@ -126,12 +143,16 @@ class _Held:
             lambda number: self._ctx.t("alternate", count=number))
 
     def _read(self, key: str) -> bool:
+        with self._turn:
+            return self._read_held(key)
+
+    def _read_held(self, key: str) -> bool:
         try:
             got = client.library(key, self._list.cursor, self._list.etag)
         except client.KeyRefused:
             self._refused = key
             logger.warning("vpxmedia did not accept the key")
-            raise Unavailable("key refused") from None
+            raise Unavailable(self._ctx.t("error.refused")) from None
         except client.Building as exc:
             self._list.wait(exc.wait)
             logger.info("vpxmedia asked for %.0f seconds before the list is asked for again",

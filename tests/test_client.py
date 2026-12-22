@@ -145,6 +145,16 @@ class TheListTests(unittest.TestCase):
             self.assertTrue(held.refresh(None))
             self.assertTrue(held.offers_all({"vps_id": "new1"}))
 
+    def test_an_accepted_key_reads_the_list_at_once(self) -> None:
+        service = Service()
+        held = _held(key="")
+        with patched(service):
+            held.verify(KEY)
+            assert held.reading is not None
+            held.reading.join(5)
+            self.assertTrue(held._list.held())
+        self.assertEqual(len(service.lists()), 1)
+
     def test_a_full_reply_replaces_what_was_held(self) -> None:
         service = Service(tables=[_wheel("a", "id1", "s1"), _wheel("b", "id2", "s2")])
         held = _held()
