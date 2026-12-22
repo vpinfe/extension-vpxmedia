@@ -2,7 +2,7 @@
 
 An official extension for [VPinFE](https://github.com/vpinfe/vpinfe).  It gives VPinFE the wheels, logos, flyers, sounds and more from [vpxmedia](https://media.vpinplay.com), as an Online source for any game that is matched to the Virtual Pinball Spreadsheet.
 
-It comes with VPinFE and stays off until you enter your key.  It sends vpxmedia only which game you choose media for, never a private one.  **Review on vpxmedia** is the one exception, and it is yours to press: it lists your tables' folder and file names and fingerprints of their media files, never the files, and never a private game.
+It comes with VPinFE and stays off until you enter your key.  It sends vpxmedia only which game you choose media for, never a private one.  **Review on vpxmedia** is the one exception, and it is yours to press: it lists your library's name, your tables' folder and file names and VPS ids, each media file's name, size and fingerprint, and this extension's name and version.  It sends no files and never a private game.
 
 ## What it does
 
