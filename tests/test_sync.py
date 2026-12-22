@@ -342,8 +342,9 @@ class LibraryNameTests(unittest.TestCase):
         with only():
             extension.register(ctx)
         said = ctx.ui.actions["sync"].ask("")["help"]
-        self.assertIn("never the files themselves", said)
-        self.assertIn("Private games are never sent", said)
+        for sent in ("library name", "VPS ids", "size and fingerprint", "extension's name and version",
+                     "Never the files or private games"):
+            self.assertIn(sent, said)
 
 
 if __name__ == "__main__":
