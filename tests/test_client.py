@@ -53,6 +53,11 @@ class OffersTests(unittest.TestCase):
         self.assertEqual(offer["version"], offer["hash"])
         self.assertTrue(offer["url"].startswith("https://media.vpinplay.com/media/"))
 
+    def test_a_files_page_is_the_games_page_on_the_site(self) -> None:
+        with patched(Service()):
+            offer = _held().offers_all({"vps_id": "abc123"})["flyer"][0]
+        self.assertEqual(offer["page"], "https://media.vpinplay.com/#abc123")
+
     def test_the_key_travels_in_a_header_and_never_in_the_address(self) -> None:
         service = Service()
         with patched(service):

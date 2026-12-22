@@ -5,6 +5,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from typing import Any
+from urllib.parse import quote
 
 from common.extensions.contract import Unavailable, get_response, post_response, why
 
@@ -154,6 +155,8 @@ def offers_by_kind(tables: list[dict], alternate: Callable[[int], str]
         media = table.get("media")
         if not isinstance(media, dict):
             continue
+        vps_id = str(table.get("vps_id") or "")
+        page = f"{SITE}/#{quote(vps_id, safe='')}" if vps_id else ""
         for named, files in media.items():
             if not isinstance(files, list):
                 continue
@@ -167,6 +170,7 @@ def offers_by_kind(tables: list[dict], alternate: Callable[[int], str]
                     offer["main"] = main
                     others = sum(not row["main"] for row in held)
                     offer["label"] = "" if main else alternate(others + 1)
+                    offer["page"] = page
                     held.append(offer)
     return found
 
