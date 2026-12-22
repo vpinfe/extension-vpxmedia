@@ -8,8 +8,8 @@ extension is how VPinFE reads it.
 vpxmedia needs a key for every request.  Sign in on vpxmedia, choose **API key** at the top, and
 paste the key into Setup's Media step or into the extension's **Key** field.  The key is
 checked when it is entered: a key vpxmedia does not accept is not kept, and the line under the
-field says so.  **Test** asks vpxmedia again whether it accepts the key now, and **Remove the
-Key** stops using vpxmedia until another is entered.
+field says so.  **Test** asks vpxmedia again whether it accepts the key now, and **Clear** beside the
+field stops using vpxmedia until another key is entered.
 
 VPinFE never asks for your vpxmedia password.
 

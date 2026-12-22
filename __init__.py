@@ -38,7 +38,6 @@ def register(ctx: Any) -> None:
                     check=check_settings)
     ctx.ui.link("get_key", client.SITE)
     ctx.ui.action("test", _Test(held), icon="wifi", tier="library")
-    ctx.ui.action("forget_key", _Forget(ctx), icon="lock", tier="library")
     ctx.ui.action("set_key", _SetKey(held), icon="lock", tier="library")
     syncing = sync.Sync(ctx, held)
     ctx.ui.action("sync", _Review(held, syncing), icon="sync", tier="library")
@@ -182,18 +181,6 @@ class _Test:
             return self._held._ctx.t("test.no_key")
         self._held.verify(key)
         return self._held._ctx.t("test.accepted")
-
-
-class _Forget:
-    def __init__(self, ctx: Any) -> None:
-        self._ctx = ctx
-
-    def ask(self, step: str) -> dict:
-        return {}
-
-    def run(self, values: dict) -> str:
-        self._ctx.config.set("api_key", "")
-        return self._ctx.t("forget.done")
 
 
 class _SetKey:
