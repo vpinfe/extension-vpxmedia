@@ -22,7 +22,7 @@ any of them.
 ## Filling and newer files
 
 VPXMedia fills the empty slots of games as they are added, when **Get Media for New Games** is
-on, and **Fill Them Now** on Media > Sources fills the games already in the library.  It never
+on, and **Fill Missing Media** in its panel under **System > Extensions** fills the games already in the library.  It never
 replaces a file on its own.  A file VPinFE placed from VPXMedia is offered as newer when
 VPXMedia lists a different file in its place.
 
@@ -48,7 +48,7 @@ VPXMedia answers 60 list requests an hour for a key, which is far more than this
 ## Reviewing a library on VPXMedia
 
 **Review on VPXMedia**, on the extension's page, lists your library on VPXMedia so you can choose
-its media there, on the website.  Name the library under **This library's name on VPXMedia**;
+its media there, on the website.  Name the library under **Library Name**;
 it starts as this device's name.  Press the button and a job waits with an **Open** button that
 goes to the review.  Choose what you want there and press Send to cabinet; VPinFE then saves
 the files you chose as one job, and **Undo** on that job puts the whole run back.
@@ -70,5 +70,5 @@ name VPXMedia cannot take, is left out and named in the job.
 
 ## Order
 
-Where a game has files from several sources, the order under **Media > Sources** decides which
+Where a game has files from several sources, the order under **Settings > Library > Media** decides which
 one fills a slot.  VPXMedia is one source among the others and has no special place.

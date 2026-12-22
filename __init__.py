@@ -223,9 +223,9 @@ class _Review:
     def ask(self, step: str) -> dict:
         ctx = self._held._ctx
         if not self._held.key():
-            return {"help": ctx.t("action.sync.description"), "ready": False,
+            return {"help": ctx.t("sync.sends"), "ready": False,
                     "reason": ctx.t("test.no_key"), "confirm": ctx.t("action.sync.confirm")}
-        return {"help": ctx.t("action.sync.description"), "confirm": ctx.t("action.sync.confirm")}
+        return {"help": ctx.t("sync.sends"), "confirm": ctx.t("action.sync.confirm")}
 
     def run(self, values: dict) -> dict:
         job = self._sync.start()

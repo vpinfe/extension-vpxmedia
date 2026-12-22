@@ -9,6 +9,6 @@ It comes with VPinFE and stays off until you enter your key.  It sends VPXMedia 
 - **Offers files to pick from.**  The Online tab of Add and Replace lists what VPXMedia has for a slot, the main file first and its alternates after it.
 - **Reviews your library on VPXMedia.**  **Review on VPXMedia** lists your tables on the website, where you choose the media, and VPinFE saves what you chose as one job with one Undo.
 
-To use it, sign in on VPXMedia, choose **API key** at the top, and paste the key into **Setup** or into the extension's page under **System > Extensions**.  To stop using it, remove the key there, or switch it off under **Media > Sources**.
+To use it, sign in on VPXMedia, choose **API key** at the top, and paste the key into **Setup** or into the extension's page under **System > Extensions**.  To stop using it, remove the key there, or switch it off under **Settings > Library > Media**.
 
 See [docs/vpxmedia.md](docs/vpxmedia.md) for the details.
