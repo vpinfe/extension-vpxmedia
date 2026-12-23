@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import hashlib
 import logging
 import threading
 import time
+from datetime import UTC, datetime
 from typing import Any
 
 from common.extensions.contract import Unavailable, may_fetch, why
@@ -21,36 +23,30 @@ UNREACHABLE_FOR = 60.0
 
 def register(ctx: Any) -> None:
     held = _Held(ctx)
+    syncing = sync.Sync(ctx, held)
+    held.syncing = syncing
+    media = _Media(ctx, held, syncing)
 
     def check(values: dict) -> None:
         key = str(values.get("api_key") or "").strip()
         if key:
             held.verify(key)
 
-    def check_settings(values: dict) -> None:
-        check(values)
-        name = " ".join(str(values.get("profile") or "").split())
-        if name and not sync.valid_profile(name):
-            raise ValueError(ctx.t("error.profile"))
-
-    ctx.ui.settings([{"key": "api_key", "type": "secret"},
-                     {"key": "profile", "type": "string", "default": sync.default_profile()}],
-                    check=check_settings)
+    ctx.ui.settings([{"key": "api_key", "type": "secret"}], check=check)
     ctx.ui.link("get_key", client.SITE)
-    ctx.ui.action("test", _Test(held), icon="wifi", tier="library")
-    ctx.ui.action("set_key", _SetKey(held), icon="lock", tier="library")
-    syncing = sync.Sync(ctx, held)
-    ctx.ui.action("sync", _Review(held, syncing), icon="sync", tier="library")
-    ctx.ui.needs({"needs_key": {"action": "set_key", "tone": "accent"}},
-                 lambda: [] if held.key() else [{"kind": "needs_key", "count": 1,
-                                                 "token": "no_key"}])
+    ctx.ui.action("first_list", _FirstList(ctx, syncing), icon="upload", hidden=True,
+                  tier="library")
+    ctx.ui.section("media", media.read, save=media.save, acts=media.acts, fills="",
+                   icon="photo_library", tier="library")
+    needs = {"needs_key": {"setting": "api_key", "tone": "accent"},
+             "refused": {"setting": "api_key", "tone": "accent"}}
+    ctx.ui.needs(needs, held.needs)
     ctx.sources.contribute(
         client.ID, "VPXMedia", sorted(client.KINDS),
         offers_all=held.offers_all, state=held.state,
         refresh=held.refresh, roles=["search", "fill", "sync"], hosts=sorted(client.HOSTS),
         automatic=[["automatic", "get_media_for_new_games"]],
-        sends=ctx.t("sends"), url=client.SITE)
-    syncing.resume()
+        sends=ctx.t("sends"), url=client.SITE, key_setting="api_key", reason=held.reason)
 
 
 class _Held:
@@ -58,7 +54,7 @@ class _Held:
 
     def __init__(self, ctx: Any) -> None:
         self._ctx = ctx
-        self._refused = ""
+        self.syncing: sync.Sync | None = None
         self._failed_at = 0.0
         self._list = Library()
         self._turn = threading.Lock()
@@ -67,17 +63,30 @@ class _Held:
     def key(self) -> str:
         return str(self._ctx.config.get("api_key") or "").strip()
 
+    def _mark(self, key: str) -> str:
+        return hashlib.sha256(key.strip().encode("utf-8")).hexdigest()
+
+    def refused(self) -> bool:
+        """The saved key is one the service turned away. Kept on disk, so a restart does not
+        forget it, and it ends by itself when the key is replaced."""
+        key = self.key()
+        return bool(key) and str(self._ctx.config.get("refused") or "") == self._mark(key)
+
+    def usable(self) -> bool:
+        return bool(self.key()) and not self.refused()
+
     def verify(self, key: str) -> None:
         """Raise the line a person reads when the service does not take `key`."""
         try:
             client.me(key)
         except client.KeyRefused:
-            self._refused = key.strip()
-            raise ValueError(self._ctx.t("error.refused")) from None
+            raise ValueError(self._ctx.t(
+                "error.refused_kept" if self.usable() else "error.refused")) from None
         except Exception:
             raise Unavailable(self._ctx.t("error.unreachable")) from None
-        self._refused = ""
         self._failed_at = 0.0
+        if str(self._ctx.config.get("refused") or "") == self._mark(key):
+            self._ctx.config.set("refused", "")
         self._read_soon(key)
 
     def _read_soon(self, key: str) -> None:
@@ -94,22 +103,34 @@ class _Held:
         self.reading.start()
 
     def mark_refused(self) -> None:
-        self._refused = self.key()
+        if self.key():
+            self._ctx.config.set("refused", self._mark(self.key()))
 
     def state(self) -> str:
-        key = self.key()
-        if not key or key == self._refused:
-            return "needs_setup"
+        if not self.usable():
+            return "needs_key"
         if time.monotonic() - self._failed_at < UNREACHABLE_FOR and self._failed_at:
             return "unreachable"
         return "ready"
+
+    def reason(self) -> str:
+        return self._ctx.t("reason.refused") if self.refused() else self._ctx.t("reason.no_key")
+
+    def needs(self) -> list[dict[str, Any]]:
+        if not self.key():
+            return [{"kind": "needs_key", "count": 1, "token": "no_key"}]
+        if self.refused():
+            return [{"kind": "refused", "count": 1, "token": self._mark(self.key())[:12]}]
+        return []
 
     def refresh(self, config: object = None) -> bool:
         """Read the list when none is held or the one held is a day old, for core to call.
         True when the list changed.  A refused key, a wait the service asked for and a failed
         read keep what is held and raise nothing."""
         key = self.key()
-        if not key or key == self._refused or not may_fetch() or not self._list.due():
+        if self.syncing is not None:
+            self.syncing.scheduled()
+        if not self.usable() or not may_fetch() or not self._list.due():
             return False
         try:
             return self._read(key)
@@ -123,7 +144,7 @@ class _Held:
         where the list is wanted and cannot be had, so that reads as unasked, not as nothing."""
         vps_id = str(who.get("vps_id") or "").strip()
         key = self.key()
-        if not (vps_id and key) or key == self._refused:
+        if not (vps_id and key) or self.refused():
             return {}
         if not self._list.held():
             if not may_fetch():
@@ -134,7 +155,7 @@ class _Held:
             except Unavailable:
                 pass
             if not self._list.held():
-                if key == self._refused:
+                if self.refused():
                     return {}
                 raise Unavailable(self._ctx.t("error.unreachable"))
         return client.offers_by_kind(
@@ -149,7 +170,8 @@ class _Held:
         try:
             got = client.library(key, self._list.cursor, self._list.etag)
         except client.KeyRefused:
-            self._refused = key
+            if key == self.key():
+                self.mark_refused()
             logger.warning("VPXMedia did not accept the key")
             raise Unavailable(self._ctx.t("error.refused")) from None
         except client.Building as exc:
@@ -168,84 +190,174 @@ class _Held:
         return self._list.apply(*got)
 
 
-class _Test:
-    def __init__(self, held: _Held) -> None:
-        self._held = held
+class _FirstList:
+    """The first list sent to VPXMedia: what it holds is shown, and it goes on the person's
+    word."""
 
-    def ask(self, step: str) -> dict:
-        return {}
-
-    def run(self, values: dict) -> str | dict:
-        key = self._held.key()
-        if not key:
-            return {"ok": False, "reason": self._held._ctx.t("test.no_key")}
-        try:
-            self._held.verify(key)
-        except (ValueError, Unavailable) as exc:
-            return {"ok": False, "reason": why(exc)}
-        return self._held._ctx.t("test.accepted")
-
-
-class _SetKey:
-    """The dialog the Needs You row opens: paste the key, and it is checked before it is kept."""
-
-    def __init__(self, held: _Held) -> None:
-        self._held = held
-
-    def ask(self, step: str) -> dict:
-        ctx = self._held._ctx
-        return {"help": ctx.t("action.set_key.help"), "live": True,
-                "ready": False, "reason": self._nothing_typed(),
-                "fields": [{"key": "api_key", "type": "secret", "setting": "api_key",
-                            "set": bool(self._held.key()),
-                            "label": ctx.t("settings.api_key.label")}],
-                "confirm": ctx.t("action.set_key.confirm")}
-
-    def _nothing_typed(self) -> str:
-        ctx = self._held._ctx
-        return ctx.t("set_key.paste_new") if self._held.key() else ctx.t("test.no_key")
-
-    def check(self, values: dict) -> dict:
-        key = str(values.get("api_key") or "").strip()
-        if not key:
-            return {"ready": False, "reason": self._nothing_typed()}
-        return {"ready": True}
-
-    def run(self, values: dict) -> str:
-        key = str(values.get("api_key") or "").strip()
-        if not key:
-            raise ValueError(self._nothing_typed())
-        self._held.verify(key)
-        self._held._ctx.config.set("api_key", key)
-        return self._held._ctx.t("set_key.done")
-
-
-class _Review:
-    """Review on VPXMedia: the one button of Sync."""
-
-    def __init__(self, held: _Held, syncing: sync.Sync) -> None:
-        self._held = held
+    def __init__(self, ctx: Any, syncing: sync.Sync) -> None:
+        self._ctx = ctx
         self._sync = syncing
 
     def ask(self, step: str) -> dict:
-        ctx = self._held._ctx
-        about = {"help": ctx.t("sync.sends"), "confirm": ctx.t("action.sync.confirm")}
-        if not self._held.key():
-            return {**about, "ready": False, "reason": ctx.t("test.no_key")}
+        about = {"title": self._ctx.t("first_list.title"), "help": self._ctx.t("sync.sends"),
+                 "confirm": self._ctx.t("first_list.confirm")}
         try:
-            listed = self._sync.listing()
+            return {**about, "summary": self._sync.summary()}
         except Exception as exc:  # noqa: BLE001 - what core refuses to list is said as it is
             return {**about, "ready": False, "reason": why(exc)}
-        media = sum(len(one.get("media") or []) for one in listed["payload"]["tables"])
-        rows = [[ctx.t("sync.row.games"), str(listed["tables"])],
-                [ctx.t("sync.row.media"), str(media)]]
-        if listed["left_out"]:
-            rows.append([ctx.t("sync.row.left"), str(len(listed["left_out"]))])
-        return {**about, "summary": rows}
 
-    def run(self, values: dict) -> dict:
-        waiting = self._held._ctx.jobs.active()
-        if waiting:
-            return {"job_id": waiting[0]}
-        job = self._sync.start()
-        return {"job_id": job.id}
+    def run(self, values: dict) -> str:
+        self._sync.send()
+        return self._ctx.t("sync.listed")
+
+
+def _stamp(at: Any) -> str:
+    return datetime.fromtimestamp(float(at), UTC).isoformat()
+
+
+class _Media:
+    """The Media section: choose files on VPXMedia, and when VPinFE fetches them."""
+
+    def __init__(self, ctx: Any, held: _Held, syncing: sync.Sync) -> None:
+        self._ctx = ctx
+        self._held = held
+        self._sync = syncing
+        self.acts = {"choose": self._choose, "send_new": self._send_new,
+                     "sync_now": self._sync_now, "undo": self._undo, "undo_do": self._undo_do}
+
+    def _running(self) -> Any:
+        job = self._sync.job
+        return job if job is not None and job.state == "running" else None
+
+    def read(self) -> dict | None:
+        if not self._held.key():
+            return None
+        running = self._running()
+        return {"facts": [self._choose_fact()], "busy": running is not None,
+                "groups": [{"title": self._ctx.t("sync.heading"),
+                            "fields": self._fields(),
+                            "facts": [self._last_fact(running)]}]}
+
+    def _fields(self) -> list[dict]:
+        t = self._ctx.t
+        return [{"key": "sync_every", "type": "select", "label": t("sync.every.label"),
+                 "help": t("sync.every.help"), "value": self._sync.every(),
+                 "choices": [[one, t(f"sync.every.{one}")] for one in sync.EVERIES]},
+                {"key": "profile", "type": "string", "label": t("sync.profile.label"),
+                 "value": self._sync.profile()}]
+
+    def _choose_fact(self) -> dict:
+        t = self._ctx.t
+        fact: dict[str, Any] = {"label": t("choose.label"), "value": t("choose.pick"),
+                                "lines": [{"kind": "text", "text": t("choose.replaces")}]}
+        held = self._sync.held()
+        url = str((held or {}).get("review_url") or "")
+        if url and not self._sync.unsent():
+            fact["lines"].append({"kind": "link", "text": t("choose.button"), "to": url})
+        else:
+            fact["act"] = {"key": "choose", "label": t("choose.button")}
+        return fact
+
+    def _last_fact(self, running: Any) -> dict:
+        t = self._ctx.t
+        last, got = self._sync.last(), self._sync.got()
+        fact: dict[str, Any] = {"label": t("sync.last"), "kind": "text", "value": t("sync.never"),
+                                "act": {"key": "sync_now", "label": t("sync.now")}}
+        lines: list[dict] = []
+        if running is not None:
+            fact["value"] = ""
+            lines.append({"kind": "link", "text": running.message or t("sync.checking"),
+                          "job": running.id})
+            if running.pct:
+                lines.append({"kind": "bar", "text": "", "value": running.pct / 100})
+        else:
+            if last.get("at"):
+                fact.update(kind="date", value=_stamp(last["at"]))
+            if last.get("state") == "failed":
+                reason = str(last.get("reason") or "")
+                lines.append({"kind": "chip", "text": t("sync.failed"), "tier": "bad",
+                              "reason": reason})
+                if reason:
+                    lines.append({"kind": "text", "text": reason})
+            held = self._sync.held() or {}
+            if held.get("left") and held.get("job"):
+                lines.append({"kind": "link", "job": str(held["job"]),
+                              "text": t("sync.skipped", count=int(held["left"]))})
+            if int(got.get("unsaved") or 0):
+                lines.append({"kind": "link", "job": str(got["job"]),
+                              "text": t("sync.unsaved", count=int(got["unsaved"]))})
+            if int(got.get("added") or 0) or int(got.get("replaced") or 0):
+                line: dict[str, Any] = {
+                    "kind": "link", "job": str(got["job"]),
+                    "text": t("sync.got", added=int(got["added"]),
+                              replaced=int(got["replaced"]))}
+                if self._ctx.games.sync_undoable(str(got["job"])):
+                    line["act"] = {"key": "undo", "label": t("sync.undo")}
+                lines.append(line)
+        if lines:
+            fact["lines"] = lines
+        return fact
+
+    def save(self, values: dict) -> None:
+        name = " ".join(str(values.get("profile") or "").split())
+        if "profile" in values and name and not sync.valid_profile(name):
+            raise ValueError(self._ctx.t("error.profile"))
+        if "sync_every" in values:
+            self._sync.choose(str(values["sync_every"]))
+        if "profile" in values:
+            self._ctx.config.set("profile", name)
+
+    def _need_key(self) -> None:
+        if not self._held.usable():
+            raise Unavailable(self._held.reason())
+
+    def _choose(self) -> dict:
+        self._need_key()
+        held = self._sync.held()
+        url = str((held or {}).get("review_url") or "")
+        if not url:
+            return {"action": "first_list"}
+        count = self._sync.unsent()
+        if not count:
+            return {"url": url}
+        t = self._ctx.t
+        return {"message": t("choose.new_games", count=count), "caption": t("choose.may_lose"),
+                "url": url, "then": {"label": t("choose.send_them"), "act": "send_new"}}
+
+    def _send_new(self) -> dict:
+        self._need_key()
+        self._sync.send()
+        t = self._ctx.t
+        return {"message": t("sync.listed"),
+                "then": {"label": t("choose.button"), "act": "choose"}}
+
+    def _sync_now(self) -> dict | None:
+        self._need_key()
+        if self._running() is not None:
+            return None
+        held = self._sync.held()
+        try:
+            status = self._sync.status(self._held.key(), held)
+        except client.KeyRefused:
+            self._held.mark_refused()
+            self._sync.refuse(self._ctx.t("error.refused"))
+            raise Unavailable(self._held.reason()) from None
+        t = self._ctx.t
+        if status == sync.GONE:
+            return {"action": "first_list"}
+        if status == sync.WAITING:
+            self._sync.nothing()
+            return {"message": t("sync.nothing_sent"), "caption": t("sync.press_send"),
+                    "then": {"label": t("choose.button"), "act": "choose"}}
+        self._sync.start("person", checked=sync.SENT)
+        return None
+
+    def _undo(self) -> dict:
+        t = self._ctx.t
+        return {"message": t("undo.ask"), "caption": t("undo.says"),
+                "then": {"label": t("sync.undo"), "act": "undo_do"}}
+
+    def _undo_do(self) -> str:
+        got = self._sync.got()
+        self._ctx.games.sync_undo(str(got.get("job") or ""))
+        return self._ctx.t("undo.done")

@@ -7,6 +7,8 @@ import time
 import unittest
 from types import SimpleNamespace
 
+import requests
+
 import extensions.vpxmedia as extension
 from common import i18n
 from common.extensions.contract import Unavailable
@@ -18,7 +20,8 @@ from extensions.vpxmedia.tests.fake_service import KEY, Service, entry, patched
 def _held(key: str = KEY) -> extension._Held:
     config = {"api_key": key}
     return extension._Held(SimpleNamespace(
-        config=SimpleNamespace(get=config.get), t=lambda name, **values: i18n.t(
+        config=SimpleNamespace(get=lambda name, default="": config.get(name, default),
+                               set=config.__setitem__), t=lambda name, **values: i18n.t(
             f"ext.vpxmedia.{name}", **values)))
 
 
@@ -218,13 +221,23 @@ class WaitTests(unittest.TestCase):
         def down(url: str, **_: object) -> None:
             raise ConnectionError("no route")
 
-        with patched(down), self.assertRaises(ConnectionError):
+        with patched(down), self.assertRaises(Unavailable):
             held.offers_all({"vps_id": "abc123"})
         self.assertEqual(held.state(), "unreachable")
         service = Service()
         with patched(service), self.assertRaises(Unavailable):
             held.offers_all({"vps_id": "abc123"})
         self.assertEqual(service.calls, [])
+
+
+class UnreachableTests(unittest.TestCase):
+    def test_a_site_that_cannot_be_reached_is_named_in_the_line(self) -> None:
+        def down(url: str, **_: object) -> None:
+            raise requests.ConnectionError("no route")
+
+        with patched(down), self.assertRaises(Unavailable) as caught:
+            client.me(KEY)
+        self.assertIn(client.HOST, str(caught.exception))
 
 
 class KeyTests(unittest.TestCase):
@@ -234,14 +247,20 @@ class KeyTests(unittest.TestCase):
         with patched(service):
             self.assertEqual(held.offers_all({"vps_id": "abc123"}), {})
             self.assertEqual(held.offers_all({"vps_id": "abc123"}), {})
-            self.assertEqual(held.state(), "needs_setup")
+            self.assertEqual(held.state(), "needs_key")
         self.assertEqual(len(service.lists()), 1)
 
     def test_checking_a_refused_key_gives_the_line_a_person_reads(self) -> None:
         with patched(Service()), self.assertRaises(ValueError) as caught:
-            _held().verify("vpxm_wrong")
+            _held(key="").verify("vpxm_wrong")
         self.assertEqual(str(caught.exception),
                          "VPXMedia didn't accept this key.  Check it, or get a new one.")
+
+    def test_a_refused_replacement_says_the_saved_key_still_works(self) -> None:
+        with patched(Service()), self.assertRaises(ValueError) as caught:
+            _held().verify("vpxm_wrong")
+        self.assertEqual(str(caught.exception),
+                         "VPXMedia didn't accept this key.  The saved one still works.")
 
     def test_a_service_that_does_not_answer_gives_the_line_for_no_answer(self) -> None:
         def down(url, **_):

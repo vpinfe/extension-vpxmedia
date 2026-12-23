@@ -8,8 +8,9 @@ extension is how VPinFE reads it.
 VPXMedia needs a key for every request.  Sign in on VPXMedia, choose **API key** at the top, and
 paste the key into Setup's Media step or into the extension's **Key** field.  The key is
 checked when it is entered: a key VPXMedia does not accept is not kept, and the line under the
-field says so.  **Test** asks VPXMedia again whether it accepts the key now, and **Clear** beside the
-field stops using VPXMedia until another key is entered.
+field says so.  A saved key VPXMedia later stops accepting is asked about once, and a row on
+the Overview and on the extension's page asks for a new one.  **Clear** beside the field stops
+using VPXMedia until another key is entered.
 
 VPinFE never asks for your VPXMedia password.
 
@@ -22,7 +23,7 @@ any of them.
 ## Filling and newer files
 
 VPXMedia fills the empty slots of games as they are added, when **Get Media for New Games** is
-on, and **Fill Missing Media** in its panel under **System > Extensions** fills the games already in the library.  It never
+on, and **Download Missing Media…**, in the Media section of its panel under **System > Extensions**, fills the games already in the library.  It never
 replaces a file on its own.  A file VPinFE placed from VPXMedia is offered as newer when
 VPXMedia lists a different file in its place.
 
@@ -45,22 +46,31 @@ asks VPinFE to wait, it waits, and keeps the list it has.
 
 VPXMedia answers 60 list requests an hour for a key, which is far more than this uses.
 
-## Reviewing a library on VPXMedia
+## Choosing on VPXMedia
 
-**Review on VPXMedia**, on the extension's page, lists your library on VPXMedia so you can choose
-its media there, on the website.  Name the library under **Library Name**;
-it starts as this device's name.  Press the button and a job waits with an **Open** button that
-goes to the review.  Choose what you want there and press Send to cabinet; VPinFE then saves
-the files you chose as one job, and **Undo** on that job puts the whole run back.
+**Choose on VPXMedia**, in the extension's Media section, lists your library on VPXMedia so you can
+choose its media there, on the website.  The first time, a window shows what the list holds
+and **Send the List** sends it.  Name the library under **Library Name**; it starts as this
+device's name.  Choose what you want on the site and press Send to cabinet; a sync then
+downloads the files you chose as one job, and **Undo** on **Last sync** puts the whole run back.
 
 A file you chose to replace is copied into **Backups** first.  A file that has changed or been
 filled since the list was made is left as it is, and the job says so.  Nothing is replaced that
 you did not choose and send.
 
-The review waits up to a day, does not hold up other jobs, and is picked up again after a
-restart.  Stopping the job forgets it.
+Games added after the list was sent are not on it.  **Choose on VPXMedia** says how many and
+offers to send them; sending them may lose choices you have not finished.
 
-### What a review sends
+## Syncing
+
+**Sync Now** asks VPXMedia once whether you have sent your choices.  If you have, they are
+downloaded and the current list goes back; if not, nothing changes and the site is left as it
+is.  **Sync Automatically** does the same hourly, daily, weekly or monthly (every 28 days),
+and a library has to have sent a list before a schedule can be chosen.  A sync that finds
+nothing is not listed under Jobs; one that downloads files, or fails, is listed as **Sync with
+VPXMedia**.  A key VPXMedia turns away stops the schedule until the key is replaced.
+
+### What the list sends
 
 The library's name, each table's folder and file names and VPS ids, each media file's name, size
 and fingerprint, and this extension's name and version.  Never the files themselves.  A game

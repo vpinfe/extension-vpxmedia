@@ -1,10 +1,11 @@
-"""Sync: the library is listed on VPXMedia, the person reviews it there, and what they chose
-comes back to be saved.
+"""Sync: the library is listed on VPXMedia, the person chooses files there and presses Send to
+cabinet, and the next sync downloads what they chose.
 
 The listing is built and the plan written by core, which keeps a game marked Private out of
 the listing and decides where a file may go. What this module owns is the conversation: send
-the listing, wait for the person to choose, fetch the plan, hand it to core, report what was
-done. The scan under way is kept in the extension's settings so a restart picks it up again.
+the listing, ask once whether it has been answered, fetch the plan, hand it to core, report
+what was done, and send the current list again. Nothing waits on the site: a list that has not
+been answered is left alone and asked about again at the next sync.
 """
 
 from __future__ import annotations
@@ -13,7 +14,6 @@ import json
 import logging
 import re
 import socket
-import threading
 import time
 from typing import Any
 
@@ -23,18 +23,26 @@ from . import client
 
 logger = logging.getLogger("vpinfe.ext.vpxmedia.sync")
 
-PENDING = "sync_pending"
-KIND = "sync"
-# Seconds between asks of VPXMedia while the person reviews, and how long a review is kept.
-POLL = 5.0
-SLOW_POLL = 30.0
-SLOW_AFTER = 600.0
-WAIT = 24 * 3600.0
+LIST = "sync_list"
+LAST = "sync_last"
+GOT = "sync_got"
+EVERY = "sync_every"
+# Seconds a schedule waits after a sync before it is due; the hourly wake lands a little
+# early or late, so each is due a few minutes before it is whole.
+SLACK = 300.0
+EVERIES: dict[str, float] = {"never": 0.0, "hourly": 0.0, "daily": 24 * 3600.0,
+                             "weekly": 7 * 24 * 3600.0, "monthly": 28 * 24 * 3600.0}
 # Seconds between tries while core is busy with other media work.
 BUSY_POLL = 5.0
 BUSY_TRIES = 120
+# Seconds the count of games not on the site is kept before core is asked again.
+UNSENT_FOR = 60.0
 
 NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9 ._-]{0,39}")
+
+SENT = "sent"
+WAITING = "waiting"
+GONE = "gone"
 
 
 def default_profile() -> str:
@@ -55,17 +63,49 @@ class Sync:
     def __init__(self, ctx: Any, key: Any) -> None:
         self._ctx = ctx
         self._key = key
-        self._lock = threading.Lock()
+        self.job: Any = None
+        self._unsent: tuple[str, float, int] = ("", 0.0, 0)
+
+    # -- what is kept ----------------------------------------------------------------
+
+    def _load(self, name: str) -> dict:
+        try:
+            held = json.loads(self._ctx.config.get(name) or "null")
+        except ValueError:
+            return {}
+        return held if isinstance(held, dict) else {}
+
+    def _store(self, name: str, held: dict | None) -> None:
+        self._ctx.config.set(name, json.dumps(held) if held else "")
 
     def profile(self) -> str:
         return " ".join(str(self._ctx.config.get("profile") or "").split()) or default_profile()
 
-    def pending(self) -> dict | None:
-        try:
-            held = json.loads(self._ctx.config.get(PENDING) or "null")
-        except ValueError:
-            return None
-        return held if isinstance(held, dict) and held.get("scan_id") else None
+    def every(self) -> str:
+        said = str(self._ctx.config.get(EVERY) or "")
+        return said if said in EVERIES else "never"
+
+    def held(self) -> dict | None:
+        """The list the site was last sent, if it is still the one to ask about."""
+        held = self._load(LIST)
+        return held if held.get("scan_id") else None
+
+    def last(self) -> dict:
+        return self._load(LAST)
+
+    def got(self) -> dict:
+        return self._load(GOT)
+
+    def choose(self, every: str) -> None:
+        """Keep how often to sync. Raises ValueError for a choice with no list sent yet:
+        the first list goes by hand, where the person sees what it holds."""
+        if every not in EVERIES:
+            raise ValueError(self._ctx.t("error.every"))
+        if every != "never" and self.held() is None:
+            raise ValueError(self._ctx.t("error.first_list"))
+        self._ctx.config.set(EVERY, every)
+
+    # -- the list ----------------------------------------------------------------------
 
     def listing(self) -> dict:
         """What core would send about this library, built and not sent."""
@@ -73,84 +113,47 @@ class Sync:
             client.SYNC_TYPES, self.profile(), {"name": client.AGENT.split("/")[0],
                                                 "version": client.VERSION})
 
-    def _keep(self, held: dict | None) -> None:
-        self._ctx.config.set(PENDING, json.dumps(held) if held else "")
+    def summary(self) -> list[list[str]]:
+        """What sending the list tells the site, as the rows a person reads before it goes."""
+        listed = self.listing()
+        media = sum(len(one.get("media") or []) for one in listed["payload"]["tables"])
+        rows = [[self._ctx.t("sync.row.games"), str(listed["tables"])],
+                [self._ctx.t("sync.row.media"), str(media)]]
+        if listed["left_out"]:
+            rows.append([self._ctx.t("sync.row.left"), self._ctx.t(
+                "sync.row.left_value", count=len(listed["left_out"]))])
+        return rows
 
-    def start(self, started_by: str = "person") -> Any:
-        """The job. Raises what `ctx.jobs.submit` does where one is already running."""
-        return self._ctx.jobs.submit(KIND, self._work, stoppable=True,
-                                     title=self._ctx.t("sync.title"), started_by=started_by)
-
-    def resume(self) -> None:
-        """Pick a review up again after a restart, if one was waiting and the key is still
-        held. A scan core no longer remembers cannot be applied, so it is let go."""
-        held = self.pending()
-        if held is None or not self._key.key():
-            return
-        try:
-            known = self._ctx.games.sync_known(str(held.get("token") or ""))
-        except Exception:  # noqa: BLE001 - a start-up that fails must not take the extension out
-            logger.warning("VPXMedia could not check the waiting review", exc_info=True)
-            return
-        if not known:
-            self._keep(None)
-            return
-        try:
-            self.start()
-        except Exception:  # noqa: BLE001
-            logger.warning("VPXMedia could not pick the waiting review up", exc_info=True)
-
-    # -- the job -------------------------------------------------------------------
-
-    def _work(self, job: Any) -> dict:
-        key = self._key.key()
-        if not key:
-            raise Unavailable(self._ctx.t("test.no_key"))
-        held = self._waiting(key) or self._send(job, key)
-        review = str(held.get("review_url") or "")
-        job.add_item("other", self._ctx.t("sync.review"), link=review,
-                     actions=[{"label": self._ctx.t("sync.open"), "link": review}])
-        try:
-            waited = self._wait(job, key, held)
-            if not waited:
-                self._keep(None)
-                job.stopped = True
-                return {"stopped": True}
-            return self._finish(job, key, held)
-        except client.KeyRefused:
-            self._key.mark_refused()
-            raise Unavailable(self._ctx.t("error.refused")) from None
-        except (client.Gone, client.Conflict):
-            self._keep(None)
-            raise
-
-    def _waiting(self, key: str) -> dict | None:
-        """The review kept from before, if it can still be carried on: core remembers its
-        scan and the site has not let it go or run out its day."""
-        held = self.pending()
+    def unsent(self) -> int:
+        """How many games the library holds that the list on the site does not carry."""
+        held = self.held()
         if held is None:
-            return None
+            return 0
+        token = str(held.get("token") or "")
+        seen, at, count = self._unsent
+        if seen == token and time.monotonic() - at < UNSENT_FOR:
+            return count
         try:
-            if not self._ctx.games.sync_known(str(held.get("token") or "")):
-                self._keep(None)
-                return None
-            if time.time() - float(held.get("started") or 0) > WAIT:
-                if str(client.scan_state(key, str(held["scan_id"])).get("status")) \
-                        not in ("selected", "done"):
-                    self._keep(None)
-                    return None
-        except client.Gone:
-            self._keep(None)
-            return None
-        except client.KeyRefused:
-            self._key.mark_refused()
-            raise Unavailable(self._ctx.t("error.refused")) from None
-        except Unavailable:
-            pass
-        return held
+            count = int(self._ctx.games.sync_unsent(token))
+        except Exception:  # noqa: BLE001 - a count that cannot be had reads as none
+            logger.debug("VPXMedia could not count the games it has not been sent", exc_info=True)
+            count = 0
+        self._unsent = (token, time.monotonic(), count)
+        return count
+
+    def refuse(self, reason: str) -> None:
+        """A try made by hand that the site turned away, kept as the last sync."""
+        self._remember("failed", reason=reason, refused=True)
+
+    def nothing(self) -> None:
+        """A try made by hand that found nothing sent yet, kept as the last sync."""
+        self._remember(WAITING)
+
+    def forget_count(self) -> None:
+        self._unsent = ("", 0.0, 0)
 
     def _send(self, job: Any, key: str) -> dict:
-        job.progress(0, 0, self._ctx.t("sync.listing"))
+        job.progress(0, 0, self._ctx.t("sync.sending"))
         found = self.listing()
         for one in found["left_out"]:
             job.add_item("table", one["folder"], state="skipped",
@@ -162,53 +165,127 @@ class Sync:
             self._key.mark_refused()
             raise Unavailable(self._ctx.t("error.refused")) from None
         held = {"scan_id": str(opened.get("scan_id") or ""), "token": found["token"],
-                "review_url": str(opened.get("review_url") or ""), "started": time.time()}
+                "review_url": str(opened.get("review_url") or ""), "sent": time.time(),
+                "left": len(found["left_out"]), "job": job.id}
         if not held["scan_id"]:
             raise Unavailable(self._ctx.t("error.unreachable"))
-        self._keep(held)
+        self._store(LIST, held)
+        self.forget_count()
         return held
 
-    def _wait(self, job: Any, key: str, held: dict) -> bool:
-        """True once the person has sent their choice, False if the job was stopped or the
-        review ran out of time. A failed ask is tried again: the review can outlast a
-        dropped connection."""
-        began = time.time()
-        deadline = float(held.get("started") or began) + WAIT
-        while True:
-            job.progress(0, 0, self._ctx.t("sync.waiting"))
-            try:
-                state = str(client.scan_state(key, str(held["scan_id"])).get("status") or "")
-            except (client.KeyRefused, client.Gone):
-                raise
-            except Unavailable:
-                state = ""
-            if state in ("selected", "done"):
-                return True
-            if job.halt.is_set() or time.time() > deadline:
-                return False
-            job.halt.wait(POLL if time.time() - began < SLOW_AFTER else SLOW_POLL)
-            if job.halt.is_set():
-                return False
+    def send(self, by: str = "person") -> dict | None:
+        """Send the list now, as a sync of its own so Jobs says which games were left out,
+        and answer what was kept. Raises what stopped it."""
+        started = self.start(by, send_only=True)
+        while started.state == "running":
+            time.sleep(0.2)
+        if started.error:
+            raise Unavailable(str(started.error))
+        return self.held()
 
-    def _finish(self, job: Any, key: str, held: dict) -> dict:
-        job.progress(0, 0, self._ctx.t("sync.saving"))
+    # -- asking the site -----------------------------------------------------------------
+
+    def status(self, key: str, held: dict | None) -> str:
+        """Whether the person has sent their choices from the site: `SENT`, `WAITING`, or
+        `GONE` where there is no list or the site has let it go. One question, no waiting."""
+        if held is None:
+            return GONE
+        try:
+            asked = client.scan_state(key, str(held["scan_id"]))
+        except client.Gone:
+            self._store(LIST, None)
+            return GONE
+        return SENT if str(asked.get("status") or "") == "selected" else WAITING
+
+    # -- the job -----------------------------------------------------------------------
+
+    def start(self, by: str = "person", *, checked: str = "", send_only: bool = False) -> Any:
+        """The job. Raises what `ctx.games.sync_job` does where media work is running."""
+        self.job = self._ctx.games.sync_job(
+            lambda job: self._work(job, by, checked, send_only),
+            title=self._ctx.t("sync.title"), started_by=by)
+        return self.job
+
+    def _remember(self, state: str, **more: Any) -> None:
+        self._store(LAST, {"at": time.time(), "state": state, **more})
+
+    def _work(self, job: Any, by: str, checked: str, send_only: bool) -> None:
+        key = self._key.key()
+        if not key:
+            raise Unavailable(self._ctx.t("error.no_key"))
+        before = self.last()
+        self._store(LAST, {**before, "at": time.time()})
+        try:
+            self._sync(job, key, checked, send_only)
+        except client.KeyRefused:
+            self._key.mark_refused()
+            self._failed(job, by, before, self._ctx.t("error.refused"), refused=True)
+        except Exception as exc:  # noqa: BLE001 - what failed is said as the sync's reason
+            self._failed(job, by, before, why(exc))
+
+    def _failed(self, job: Any, by: str, before: dict, reason: str,
+                refused: bool = False) -> None:
+        """Say how this try failed. The same reason again, from the schedule, is not a
+        failure worth a line in Jobs: the first one is, until a sync gets through."""
+        again = before.get("state") == "failed" and before.get("reason") == reason
+        keep = {"job": before.get("job", "")} if again else {"job": job.id}
+        self._remember("failed", reason=reason, refused=refused, **keep)
+        if again and by == "schedule":
+            return
+        raise Unavailable(reason)
+
+    def _sync(self, job: Any, key: str, checked: str, send_only: bool) -> None:
+        held = self.held()
+        if send_only:
+            self._send(job, key)
+            self._remember("listed", job=job.id)
+            return
+        job.progress(0, 0, self._ctx.t("sync.checking"))
+        status = checked or self.status(key, held)
+        if status == WAITING:
+            self._remember(WAITING)
+            return
+        if status == SENT and held is not None:
+            try:
+                done = self._download(job, key, held)
+            except client.Conflict:
+                self._remember(WAITING)
+                return
+            if done is None:
+                self._remember("stopped", job=job.id)
+                job.stopped = True
+                return
+        try:
+            self._send(job, key)
+        except client.KeyRefused:
+            raise
+        except Exception as exc:  # noqa: BLE001 - what was chosen is saved; no list goes out
+            if status != SENT:
+                raise
+            logger.warning("VPXMedia could not be sent the list again: %s", why(exc))
+        self._remember("done" if status == SENT else "listed", job=job.id)
+
+    def _download(self, job: Any, key: str, held: dict) -> dict | None:
+        """Apply what was chosen, report it, and let go of the list that carried it. None
+        where Stop came while core was busy. Raises Conflict where nothing is ready yet."""
         chosen = client.plan(key, str(held["scan_id"]))
         items = [one for one in (chosen.get("items") or []) if isinstance(one, dict)]
         done = self._apply(job, str(held["token"]), items)
         if done is None:
-            self._keep(None)
-            job.stopped = True
-            return {"stopped": True}
+            return None
+        self._store(LIST, None)
+        result = job.result if isinstance(job.result, dict) else {}
+        self._store(GOT, {"job": str(done.get("job") or job.id), "at": time.time(),
+                          "games": int(result.get("games") or 0),
+                          "added": int(result.get("added") or 0),
+                          "replaced": int(result.get("replaced") or 0),
+                          "unsaved": int(result.get("skipped") or 0)
+                          + int(result.get("failed") or 0)})
         try:
             client.report(key, str(held["scan_id"]), done["items"])
         except Exception as exc:  # noqa: BLE001 - the files are saved; say the report is not
-            review = str(held.get("review_url") or "")
-            job.add_item("other", "VPXMedia", state="failed", error=why(exc), link=review,
-                         section=self._ctx.t("sync.section.report"))
-        self._keep(None)
-        counts = done["counts"]
-        return {"updated": counts.get("ok", 0), "skipped": counts.get("skipped", 0),
-                "failed": counts.get("failed", 0), "undo": done.get("job", "")}
+            logger.warning("VPXMedia could not be told what was saved: %s", why(exc))
+        return done
 
     def _apply(self, job: Any, token: str, items: list[dict]) -> dict | None:
         """What core did with the plan, or None where Stop came while it was busy."""
@@ -222,3 +299,28 @@ class Sync:
                 if job.halt.wait(BUSY_POLL):
                     return None
         raise AssertionError("unreachable")
+
+    # -- the schedule ----------------------------------------------------------------------
+
+    def due(self, now: float | None = None) -> bool:
+        every = self.every()
+        if every == "never":
+            return False
+        gap = EVERIES[every]
+        if not gap:
+            return True
+        at = float(self.last().get("at") or 0.0)
+        return (now if now is not None else time.time()) - at >= gap - SLACK
+
+    def scheduled(self) -> bool:
+        """Start a sync if one is due and the key is held. True when one was started."""
+        if not self._key.usable() or not self.due():
+            return False
+        if self.job is not None and self.job.state == "running":
+            return False
+        try:
+            self.start("schedule")
+        except Exception:  # noqa: BLE001 - other media work in hand: the next wake asks again
+            logger.debug("VPXMedia could not sync on its schedule", exc_info=True)
+            return False
+        return True

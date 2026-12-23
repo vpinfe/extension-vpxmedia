@@ -60,6 +60,15 @@ class Building(Unavailable):
         self.wait = wait
 
 
+def _ask(call: Callable[..., Any], *args: Any, **kwargs: Any) -> Any:
+    """`call`, with a failure to reach the service worded as that service's own: the host's
+    line for it names no one, and the person is told it could not be reached, not by whom."""
+    try:
+        return call(*args, **kwargs)
+    except Exception as exc:  # noqa: BLE001 - requests raises a family of them
+        raise Unavailable(why(exc, at=SITE)) from None
+
+
 def _headers(key: str) -> dict[str, str]:
     return {"Authorization": f"Bearer {key.strip()}", "User-Agent": AGENT}
 
@@ -84,13 +93,13 @@ def _read(response: Any) -> Any:
 def _answer(key: str, path: str) -> Any:
     """The JSON of one call. Raises KeyRefused on a 401 and Unavailable where the service
     gave nothing readable; a wait it asks for raises core's HostQuietError."""
-    return _read(get_response(f"{API}{path}", headers=_headers(key)))
+    return _read(_ask(get_response, f"{API}{path}", headers=_headers(key)))
 
 
 def _send(key: str, path: str, payload: Any) -> Any:
     """`_answer` for a POST with a JSON body."""
-    return _read(post_response(f"{API}{path}", payload, headers=_headers(key),
-                               timeout=SEND_TIMEOUT))
+    return _read(_ask(post_response, f"{API}{path}", payload, headers=_headers(key),
+                      timeout=SEND_TIMEOUT))
 
 
 def _said(response: Any) -> str:
@@ -117,7 +126,7 @@ def library(key: str, cursor: str = "", etag: str = "") -> tuple[dict, str] | No
     headers = {**_headers(key), "Accept-Encoding": "gzip"}
     if etag:
         headers["If-None-Match"] = etag
-    response = get_response(path, headers=headers)
+    response = _ask(get_response, path, headers=headers)
     try:
         if response.status_code == 304:
             return None

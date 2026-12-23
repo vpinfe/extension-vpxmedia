@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -19,8 +20,8 @@ class _Config:
     def __init__(self, key: str = "") -> None:
         self.values = {"api_key": key}
 
-    def get(self, name: str) -> str:
-        return self.values.get(name, "")
+    def get(self, name: str, default: str = "") -> str:
+        return self.values.get(name, default)
 
     def set(self, name: str, value: str) -> None:
         self.values[name] = value
@@ -29,12 +30,17 @@ class _Config:
 class _Ui:
     def __init__(self) -> None:
         self.actions: dict[str, object] = {}
+        self.sections: dict[str, dict] = {}
+        self.needs_kinds: dict = {}
         self.fields: list = []
         self.check = None
         self.needs_read = None
 
     def needs(self, kinds, read) -> None:
-        self.needs_read = read
+        self.needs_kinds, self.needs_read = kinds, read
+
+    def section(self, key, read, **kept) -> None:
+        self.sections[key] = {"read": read, **kept}
 
     def settings(self, fields, check=None) -> None:
         self.fields, self.check = fields, check
@@ -42,9 +48,10 @@ class _Ui:
     def link(self, key, url, **_) -> None:
         self.actions[f"link.{key}"] = url
 
-    def action(self, key, dialog, icon="", **_) -> None:
+    def action(self, key, dialog, icon="", **kept) -> None:
         assert not icon or icon in RAIL_ICONS, f"{key} uses {icon}, which the host refuses"
         self.actions[key] = dialog
+        self.kept = {**getattr(self, "kept", {}), key: kept}
 
 
 def _context(official: bool, name: str = "vpxmedia", key: str = "") -> SimpleNamespace:
@@ -85,7 +92,7 @@ class RegisterTests(unittest.TestCase):
         with only():
             without = _context(official=True)
             extension.register(without)
-            self.assertEqual(_status(), sources.NEEDS_SETUP)
+            self.assertEqual(_status(), sources.NEEDS_KEY)
         with only():
             extension.register(_context(official=True, key="vpxm_abc"))
             self.assertEqual(_status(), sources.READY)
@@ -93,31 +100,58 @@ class RegisterTests(unittest.TestCase):
 
 class NeedsTests(unittest.TestCase):
     def test_the_row_is_raised_until_a_key_is_held(self) -> None:
-        for key, rows in (("", 1), ("vpxm_abc", 0)):
+        for key, kinds in (("", ["needs_key"]), ("vpxm_abc", [])):
             with only():
                 ctx = _context(official=True, key=key)
                 extension.register(ctx)
-            self.assertEqual(len(ctx.ui.needs_read()), rows)
+            self.assertEqual([one["kind"] for one in ctx.ui.needs_read()], kinds)
 
-    def test_a_refused_key_is_not_kept_by_the_dialog(self) -> None:
+    def test_both_rows_open_the_key_box(self) -> None:
         with only():
             ctx = _context(official=True)
             extension.register(ctx)
-        dialog = ctx.ui.actions["set_key"]
+        for kind in ("needs_key", "refused"):
+            self.assertEqual(ctx.ui.needs_kinds[kind]["setting"], "api_key")
+
+    def test_a_refused_key_is_not_kept_by_the_box(self) -> None:
+        with only():
+            ctx = _context(official=True)
+            extension.register(ctx)
         with patch.object(extension.client, "me", side_effect=extension.client.KeyRefused()), \
                 self.assertRaises(ValueError):
-            dialog.run({"api_key": "vpxm_bad"})
+            ctx.ui.check({"api_key": "vpxm_bad"})
         self.assertEqual(ctx.config.get("api_key"), "")
 
-    def test_a_key_the_test_found_refused_reads_as_needing_setup(self) -> None:
+    def test_a_saved_key_the_site_turned_away_is_a_new_need_that_a_restart_keeps(self) -> None:
+        refused = hashlib.sha256(b"vpxm_old").hexdigest()
         with only():
             ctx = _context(official=True, key="vpxm_old")
+            ctx.config.set("refused", refused)
             extension.register(ctx)
-            with patch.object(extension.client, "me",
-                              side_effect=extension.client.KeyRefused()):
-                answer = ctx.ui.actions["test"].run({})
-            self.assertIs(answer["ok"], False)
-            self.assertEqual(_status(), sources.NEEDS_SETUP)
+            self.assertEqual(_status(), sources.NEEDS_KEY)
+            self.assertEqual([one["kind"] for one in ctx.ui.needs_read()], ["refused"])
+
+    def test_replacing_the_key_ends_the_refusal(self) -> None:
+        with only():
+            ctx = _context(official=True, key="vpxm_old")
+            ctx.config.set("refused", hashlib.sha256(b"vpxm_old").hexdigest())
+            extension.register(ctx)
+            ctx.config.set("api_key", "vpxm_new")
+            self.assertEqual(_status(), sources.READY)
+            self.assertEqual(ctx.ui.needs_read(), [])
+
+    def test_the_same_key_taken_again_ends_the_refusal(self) -> None:
+        with only():
+            ctx = _context(official=True, key="")
+            ctx.config.set("refused", hashlib.sha256(b"vpxm_old").hexdigest())
+            extension.register(ctx)
+            with patch.object(extension.client, "me", return_value={}), \
+                    patch.object(extension.threading.Thread, "start"):
+                ctx.ui.check({"api_key": "vpxm_old"})
+            self.assertEqual(ctx.config.get("refused"), "")
+            ctx.config.set("api_key", "vpxm_old")
+            self.assertEqual(_status(), sources.READY)
+
 
 if __name__ == "__main__":
     unittest.main()

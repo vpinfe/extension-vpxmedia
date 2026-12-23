@@ -15,5 +15,7 @@
     "net:outbound",
     "config:own",
     "ui:mount"
-  ]
+  ],
+  "about": "A site where people share media for virtual pinball tables",
+  "about_site": "https://media.vpinplay.com"
 }
