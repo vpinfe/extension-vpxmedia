@@ -53,7 +53,11 @@ class _Jobs:
 
     def __init__(self) -> None:
         self.started: list[_Job] = []
+        self.running: tuple[str, ...] = ()
         self.result: Any = None
+
+    def active(self) -> tuple[str, ...]:
+        return self.running
 
     def submit(self, kind: str, work: Any, **_: Any) -> _Job:
         job = _Job()
@@ -336,6 +340,15 @@ class LibraryNameTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 ctx.ui.check({"profile": refused})
         ctx.ui.check({"profile": "Home Cab 2"})
+
+    def test_pressing_the_button_again_follows_the_review_already_waiting(self) -> None:
+        ctx, games, jobs = _ready()
+        jobs.running = ("job-1",)
+        with only():
+            extension.register(ctx)
+            answer = ctx.ui.actions["sync"].run({})
+        self.assertEqual(answer, {"job_id": "job-1"})
+        self.assertEqual(jobs.started, [])
 
     def test_the_line_beside_the_button_says_what_is_sent(self) -> None:
         ctx, _, _ = _ready()

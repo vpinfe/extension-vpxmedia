@@ -104,9 +104,9 @@ class NeedsTests(unittest.TestCase):
             ctx = _context(official=True)
             extension.register(ctx)
         dialog = ctx.ui.actions["set_key"]
-        with patch.object(extension.client, "me", side_effect=extension.client.KeyRefused()):
-            answer = dialog.check({"api_key": "vpxm_bad"})
-        self.assertFalse(answer["ready"])
+        with patch.object(extension.client, "me", side_effect=extension.client.KeyRefused()), \
+                self.assertRaises(ValueError):
+            dialog.run({"api_key": "vpxm_bad"})
         self.assertEqual(ctx.config.get("api_key"), "")
 
     def test_a_key_the_test_found_refused_reads_as_needing_setup(self) -> None:
@@ -114,9 +114,9 @@ class NeedsTests(unittest.TestCase):
             ctx = _context(official=True, key="vpxm_old")
             extension.register(ctx)
             with patch.object(extension.client, "me",
-                              side_effect=extension.client.KeyRefused()), \
-                    self.assertRaises(ValueError):
-                ctx.ui.actions["test"].run({})
+                              side_effect=extension.client.KeyRefused()):
+                answer = ctx.ui.actions["test"].run({})
+            self.assertIs(answer["ok"], False)
             self.assertEqual(_status(), sources.NEEDS_SETUP)
 
 if __name__ == "__main__":

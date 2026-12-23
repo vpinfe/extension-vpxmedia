@@ -175,11 +175,14 @@ class _Test:
     def ask(self, step: str) -> dict:
         return {}
 
-    def run(self, values: dict) -> str:
+    def run(self, values: dict) -> str | dict:
         key = self._held.key()
         if not key:
-            return self._held._ctx.t("test.no_key")
-        self._held.verify(key)
+            return {"ok": False, "reason": self._held._ctx.t("test.no_key")}
+        try:
+            self._held.verify(key)
+        except (ValueError, Unavailable) as exc:
+            return {"ok": False, "reason": why(exc)}
         return self._held._ctx.t("test.accepted")
 
 
@@ -191,23 +194,27 @@ class _SetKey:
 
     def ask(self, step: str) -> dict:
         ctx = self._held._ctx
-        return {"help": ctx.t("action.set_key.help"),
-                "fields": [{"key": "api_key", "type": "secret",
+        return {"help": ctx.t("action.set_key.help"), "live": True,
+                "ready": False, "reason": self._nothing_typed(),
+                "fields": [{"key": "api_key", "type": "secret", "setting": "api_key",
+                            "set": bool(self._held.key()),
                             "label": ctx.t("settings.api_key.label")}],
                 "confirm": ctx.t("action.set_key.confirm")}
+
+    def _nothing_typed(self) -> str:
+        ctx = self._held._ctx
+        return ctx.t("set_key.paste_new") if self._held.key() else ctx.t("test.no_key")
 
     def check(self, values: dict) -> dict:
         key = str(values.get("api_key") or "").strip()
         if not key:
-            return {"ready": False, "reason": self._held._ctx.t("test.no_key")}
-        try:
-            self._held.verify(key)
-        except (ValueError, Unavailable) as exc:
-            return {"ready": False, "errors": {"api_key": why(exc)}}
+            return {"ready": False, "reason": self._nothing_typed()}
         return {"ready": True}
 
     def run(self, values: dict) -> str:
         key = str(values.get("api_key") or "").strip()
+        if not key:
+            raise ValueError(self._nothing_typed())
         self._held.verify(key)
         self._held._ctx.config.set("api_key", key)
         return self._held._ctx.t("set_key.done")
@@ -222,11 +229,23 @@ class _Review:
 
     def ask(self, step: str) -> dict:
         ctx = self._held._ctx
+        about = {"help": ctx.t("sync.sends"), "confirm": ctx.t("action.sync.confirm")}
         if not self._held.key():
-            return {"help": ctx.t("sync.sends"), "ready": False,
-                    "reason": ctx.t("test.no_key"), "confirm": ctx.t("action.sync.confirm")}
-        return {"help": ctx.t("sync.sends"), "confirm": ctx.t("action.sync.confirm")}
+            return {**about, "ready": False, "reason": ctx.t("test.no_key")}
+        try:
+            listed = self._sync.listing()
+        except Exception as exc:  # noqa: BLE001 - what core refuses to list is said as it is
+            return {**about, "ready": False, "reason": why(exc)}
+        media = sum(len(one.get("media") or []) for one in listed["payload"]["tables"])
+        rows = [[ctx.t("sync.row.games"), str(listed["tables"])],
+                [ctx.t("sync.row.media"), str(media)]]
+        if listed["left_out"]:
+            rows.append([ctx.t("sync.row.left"), str(len(listed["left_out"]))])
+        return {**about, "summary": rows}
 
     def run(self, values: dict) -> dict:
+        waiting = self._held._ctx.jobs.active()
+        if waiting:
+            return {"job_id": waiting[0]}
         job = self._sync.start()
         return {"job_id": job.id}

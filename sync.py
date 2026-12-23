@@ -67,6 +67,12 @@ class Sync:
             return None
         return held if isinstance(held, dict) and held.get("scan_id") else None
 
+    def listing(self) -> dict:
+        """What core would send about this library, built and not sent."""
+        return self._ctx.games.sync_scan(
+            client.SYNC_TYPES, self.profile(), {"name": client.AGENT.split("/")[0],
+                                                "version": client.VERSION})
+
     def _keep(self, held: dict | None) -> None:
         self._ctx.config.set(PENDING, json.dumps(held) if held else "")
 
@@ -145,9 +151,7 @@ class Sync:
 
     def _send(self, job: Any, key: str) -> dict:
         job.progress(0, 0, self._ctx.t("sync.listing"))
-        found = self._ctx.games.sync_scan(
-            client.SYNC_TYPES, self.profile(), {"name": client.AGENT.split("/")[0],
-                                                "version": client.VERSION})
+        found = self.listing()
         for one in found["left_out"]:
             job.add_item("table", one["folder"], state="skipped",
                          note=self._ctx.t(f"sync.left_out.{one['reason']}"),
