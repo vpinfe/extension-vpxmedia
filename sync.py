@@ -96,6 +96,10 @@ class Sync:
     def got(self) -> dict:
         return self._load(GOT)
 
+    def undone(self) -> None:
+        """Forget what the last sync added and replaced, so the page stops claiming it."""
+        self._store(GOT, None)
+
     def choose(self, every: str) -> None:
         """Keep how often to sync. Raises ValueError for a choice with no list sent yet:
         the first list goes by hand, where the person sees what it holds."""
@@ -145,6 +149,10 @@ class Sync:
         """A try made by hand that the site turned away, kept as the last sync."""
         self._remember("failed", reason=reason, refused=True)
 
+    def unreached(self, reason: str) -> None:
+        """A try made by hand that could not ask the site, kept as the last sync."""
+        self._remember("failed", reason=reason)
+
     def nothing(self) -> None:
         """A try made by hand that found nothing sent yet, kept as the last sync."""
         self._remember(WAITING)
@@ -173,15 +181,23 @@ class Sync:
         self.forget_count()
         return held
 
+    def add_games(self) -> dict | None:
+        return self.send()
+
     def send(self, by: str = "person") -> dict | None:
         """Send the list now, as a sync of its own so Jobs says which games were left out,
-        and answer what was kept. Raises what stopped it."""
-        started = self.start(by, send_only=True)
-        while started.state == "running":
-            time.sleep(0.2)
-        if started.error:
-            raise Unavailable(str(started.error))
-        return self.held()
+        and answer what was kept.  A send is not a sync, so Last sync and the schedule stay
+        as they were.  Raises what stopped it."""
+        before = self.last()
+        try:
+            started = self.start(by, send_only=True)
+            while started.state == "running":
+                time.sleep(0.2)
+            if started.error:
+                raise Unavailable(str(started.error))
+            return self.held()
+        finally:
+            self._store(LAST, before)
 
     # -- asking the site -----------------------------------------------------------------
 

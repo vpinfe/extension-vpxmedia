@@ -48,29 +48,33 @@ VPXMedia answers 60 list requests an hour for a key, which is far more than this
 
 ## Choosing on VPXMedia
 
-**Choose on VPXMedia**, in the extension's Media section, lists your library on VPXMedia so you can
-choose its media there, on the website.  The first time, a window shows what the list holds
-and **Send the List** sends it.  Name the library under **Library Name**; it starts as this
+**Choose on VPXMedia**, in the extension's Media section, shows your games on VPXMedia so you can
+choose their media there, on the website.  The first time, a window shows how many games and media
+files it will send, and **Send** sends them.  Name the library under **Library Name**; it starts as this
 device's name.  Choose what you want on the site and press Send to cabinet; a sync then
 downloads the files you chose as one job, and **Undo** on **Last sync** puts the whole run back.
 
 A file you chose to replace is copied into **Backups** first.  A file that has changed or been
-filled since the list was made is left as it is, and the job says so.  Nothing is replaced that
+filled since your games were sent is left as it is, and the job says so.  Nothing is replaced that
 you did not choose and send.
 
-Games added after the list was sent are not on it.  **Choose on VPXMedia** says how many and
-offers to send them; sending them may lose choices you have not finished.
+Games added after you sent your games are not on the site.  A line **Add 2 New Games to VPXMedia** appears
+under **Choose on VPXMedia** until they are.  Pressing it sends your games again with the new ones, so picks you have not sent to cabinet on the
+site may be lost.  If you have already pressed **Send to cabinet** there, it says so and offers
+**Sync Now**, which downloads your choices and then adds the games.  **Choose on VPXMedia** opens
+the site as it is, once your games have been sent.
 
 ## Syncing
 
 **Sync Now** asks VPXMedia once whether you have sent your choices.  If you have, they are
-downloaded and the current list goes back; if not, nothing changes and the site is left as it
+downloaded and your current games go back; if not, nothing changes and the site is left as it
 is.  **Sync Automatically** does the same hourly, daily, weekly or monthly (every 28 days),
-and a library has to have sent a list before a schedule can be chosen.  A sync that finds
+and a library has to have sent its games before a schedule can be chosen: picking one first
+asks to send your games, and Cancel puts the choice back.  A sync that finds
 nothing is not listed under Jobs; one that downloads files, or fails, is listed as **Sync with
 VPXMedia**.  A key VPXMedia turns away stops the schedule until the key is replaced.
 
-### What the list sends
+### What it sends
 
 The library's name, each table's folder and file names and VPS ids, each media file's name, size
 and fingerprint, and this extension's name and version.  Never the files themselves.  A game

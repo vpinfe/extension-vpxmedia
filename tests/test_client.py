@@ -231,13 +231,14 @@ class WaitTests(unittest.TestCase):
 
 
 class UnreachableTests(unittest.TestCase):
-    def test_a_site_that_cannot_be_reached_is_named_in_the_line(self) -> None:
+    def test_a_site_that_cannot_be_reached_is_named_by_its_name_not_its_address(self) -> None:
         def down(url: str, **_: object) -> None:
             raise requests.ConnectionError("no route")
 
         with patched(down), self.assertRaises(Unavailable) as caught:
             client.me(KEY)
-        self.assertIn(client.HOST, str(caught.exception))
+        self.assertIn(client.NAME, str(caught.exception))
+        self.assertNotIn(client.HOST, str(caught.exception))
 
 
 class KeyTests(unittest.TestCase):
@@ -254,7 +255,7 @@ class KeyTests(unittest.TestCase):
         with patched(Service()), self.assertRaises(ValueError) as caught:
             _held(key="").verify("vpxm_wrong")
         self.assertEqual(str(caught.exception),
-                         "VPXMedia didn't accept this key.  Check it, or get a new one.")
+                         "VPXMedia didn't accept this key")
 
     def test_a_refused_replacement_says_the_saved_key_still_works(self) -> None:
         with patched(Service()), self.assertRaises(ValueError) as caught:

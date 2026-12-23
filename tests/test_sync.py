@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import threading
 import unittest
@@ -165,6 +166,13 @@ class ListTests(_Case):
         self.assertEqual(held["scan_id"], "scan1")
         self.assertTrue(held["review_url"].endswith("/review/scan1"))
 
+    def test_sending_the_list_is_not_a_sync_and_leaves_last_sync_alone(self) -> None:
+        ctx, _ = _ready()
+        with only(), patched(self.service):
+            syncing = self._register(ctx)
+            syncing.send()
+        self.assertEqual(syncing.last(), {})
+
     def test_the_first_list_shows_what_it_holds_before_it_goes(self) -> None:
         ctx, games = _ready()
         with only(), patched(self.service):
@@ -173,7 +181,7 @@ class ListTests(_Case):
         self.assertEqual(self.service.posts, [])
         rows = dict(asked["summary"])
         self.assertEqual(rows["Games"], "1")
-        self.assertEqual(rows["Not listed"], "1 game")
+        self.assertEqual(rows["Not sent"], "1 game")
 
 
 class SyncTests(_Case):
@@ -341,6 +349,21 @@ class MediaSectionTests(_Case):
         self.assertEqual([one["key"] for one in group["fields"]], ["sync_every", "profile"])
         self.assertEqual(group["facts"][0]["value"], "Never")
         self.assertEqual(group["facts"][0]["act"]["key"], "sync_now")
+        self.assertEqual(group["facts"][0]["act"]["icon"], "sync")
+        self.assertEqual([one["key"] for one in read["actions"]], ["choose"])
+        self.assertTrue(read["actions"][0]["out"])
+
+    def test_a_refused_key_offers_to_enter_one_and_that_opens_the_setting(self) -> None:
+        ctx, _ = _ready()
+        section = self._media(ctx)
+        self.assertEqual(section["acts"]["enter_key"](), {"setting": "api_key"})
+
+    def test_a_refused_key_is_said_in_the_section_before_any_sync_failed(self) -> None:
+        ctx, _ = _ready(key="vpxm_old")
+        ctx.config.set("refused", hashlib.sha256(b"vpxm_old").hexdigest())
+        lines = self._media(ctx)["read"]()["groups"][0]["facts"][0]["lines"]
+        self.assertEqual(lines[0]["act"]["key"], "enter_key")
+        self.assertEqual(lines[1]["text"], "VPXMedia didn't accept this key")
 
     def test_choose_with_no_list_sent_opens_the_first_list_dialog(self) -> None:
         ctx, _ = _ready()
@@ -353,20 +376,104 @@ class MediaSectionTests(_Case):
         self.assertEqual(self._media(ctx)["acts"]["choose"](),
                          {"url": "https://site/review/scan1"})
 
-    def test_choose_after_games_were_added_says_so_and_offers_to_send_them(self) -> None:
+    def test_choose_opens_the_site_as_it_is_even_while_games_wait_to_be_added(self) -> None:
         ctx, games = _ready()
         games.unsent = 5
         self._held(ctx)
-        said = self._media(ctx)["acts"]["choose"]()
-        self.assertEqual(said["message"], "5 new games aren't on VPXMedia yet")
-        self.assertEqual(said["then"], {"label": "Send Them", "act": "send_new"})
+        section = self._media(ctx)
+        self.assertEqual(section["read"]()["actions"][0]["url"], "https://site/review/scan1")
+        self.assertEqual(section["acts"]["choose"](), {"url": "https://site/review/scan1"})
+        self.assertEqual(self.service.posts, [])
+
+    def test_a_line_adds_the_new_games_and_only_while_there_are_some(self) -> None:
+        ctx, games = _ready()
+        self._held(ctx)
+        self.assertEqual([one["key"] for one in self._media(ctx)["read"]()["actions"]],
+                         ["choose"])
+
+        ctx, games = _ready()
+        games.unsent = 5
+        self._held(ctx)
+        line = self._media(ctx)["read"]()["actions"][1]
+        self.assertEqual(line["key"], "add_new")
+        self.assertEqual(line["label"], "Add 5 New Games to VPXMedia")
+        self.assertNotIn("url", line)
+
+    def test_pressing_the_line_sends_the_list_again_and_says_how_many_were_added(self) -> None:
+        ctx, games = _ready()
+        games.unsent = 5
+        self._held(ctx)
+        ctx.config.set(sync.LAST, json.dumps({"at": 5.0, "state": "done"}))
+        before = ctx.config.get(sync.LAST)
+        with only(), patched(self.service):
+            said = self._media(ctx)["acts"]["add_new"]()
+        self.assertEqual(said, {"message": "5 games added to VPXMedia"})
+        self.assertEqual(ctx.config.get(sync.LAST), before)
+        self.assertTrue(self.service.posts)
+
+    def test_the_line_asks_for_a_sync_first_when_choices_are_already_sent(self) -> None:
+        ctx, games = _ready()
+        games.unsent = 5
+        self._held(ctx, "selected")
+        with only(), patched(self.service):
+            said = self._media(ctx)["acts"]["add_new"]()
+        self.assertEqual(said["message"], "Games not added yet")
+        self.assertEqual(said["then"], {"label": "Sync Now", "act": "sync_now"})
+        self.assertFalse(self.service.posts)
+
+    def test_the_line_asks_before_sending_when_the_site_has_dropped_the_list(self) -> None:
+        ctx, games = _ready()
+        games.unsent = 5
+        self._held(ctx)
+        self.service.scan = {}
+        with only(), patched(self.service):
+            said = self._media(ctx)["acts"]["add_new"]()
+        self.assertEqual(said, {"action": "first_list"})
+        self.assertFalse(self.service.posts)
+
+    def test_the_first_list_opens_the_site_for_choose_and_not_for_a_schedule(self) -> None:
+        ctx, _ = _ready()
+        with only(), patched(self.service):
+            extension.register(ctx)
+            for_choose = ctx.ui.actions["first_list"].run({})
+            for_schedule = ctx.ui.actions["schedule_list"].run({})
+        self.assertTrue(for_choose["url"].endswith("/review/scan1"))
+        self.assertNotIn("url", for_schedule)
+
+    def test_the_schedule_opens_the_first_list_dialog_only_while_no_list_is_sent(self) -> None:
+        ctx, _ = _ready()
+        section = self._media(ctx)
+        first = section["read"]()["groups"][0]["fields"][0]
+        self.assertEqual(first["opens"], "schedule_list")
+        self._held(ctx)
+        self.assertNotIn("opens", section["read"]()["groups"][0]["fields"][0])
+
+    def test_the_key_help_and_link_are_shown_only_with_no_key_or_a_refused_one(self) -> None:
+        for key, refused, shown in (("", False, True), (KEY, False, False), (KEY, True, True)):
+            ctx, _ = _ready(key)
+            if refused:
+                ctx.config.set("refused", hashlib.sha256(KEY.encode()).hexdigest())
+            extension.register(ctx)
+            self.assertEqual(bool(ctx.ui.fields[0]["shown"]()), shown, (key, refused))
 
     def test_sync_now_with_nothing_sent_yet_says_so(self) -> None:
         ctx, games = _ready()
         self._held(ctx, "matched")
         with only(), patched(self.service):
             said = self._media(ctx)["acts"]["sync_now"]()
-        self.assertEqual(said["message"], "Nothing sent from VPXMedia yet")
+        self.assertEqual(said["message"], "Nothing to download yet")
+        self.assertEqual(games.jobs, [])
+
+    def test_sync_now_that_cannot_reach_the_site_is_kept_as_a_failed_last_sync(self) -> None:
+        ctx, games = _ready()
+        self._held(ctx, "selected")
+        with only(), patched(self.service):
+            section = self._media(ctx)
+            with patch.object(client, "scan_state", side_effect=Unavailable("down")):
+                with self.assertRaises(Unavailable):
+                    section["acts"]["sync_now"]()
+            lines = section["read"]()["groups"][0]["facts"][0]["lines"]
+        self.assertIn("Failed", [one["text"] for one in lines])
         self.assertEqual(games.jobs, [])
 
     def test_sync_now_with_no_list_opens_the_first_list_dialog(self) -> None:
@@ -383,10 +490,27 @@ class MediaSectionTests(_Case):
             lines = section["read"]()["groups"][0]["facts"][0]["lines"]
         got = next(one for one in lines if one["text"] == "1 added, 1 replaced")
         self.assertEqual(got["act"]["key"], "undo")
-        left = next(one for one in lines if one["text"] == "1 choice not saved")
+        left = next(one for one in lines if one["text"] == "1 pick not saved")
         self.assertEqual(left["job"], "undo-1")
-        section["acts"]["undo_do"]()
+        self.assertEqual(section["acts"]["undo"](), {"action": "undo"})
+        asked = ctx.ui.actions["undo"].ask("")
+        self.assertEqual((asked["title"], asked["confirm"]), ("Undo this?", "Undo"))
+        self.assertEqual(ctx.ui.actions["undo"].run({}), "Undone")
         self.assertEqual(games.undone, ["undo-1"])
+        with only(), patched(self.service):
+            after = section["read"]()["groups"][0]["facts"][0].get("lines") or []
+        self.assertFalse([one for one in after if one["text"] == "1 added, 1 replaced"])
+
+    def test_undo_says_how_many_files_it_left_as_they_were_when_some_had_changed(self) -> None:
+        ctx, games = _ready()
+        self._held(ctx, "selected")
+        with only(), patched(self.service):
+            section = self._media(ctx)
+            section["acts"]["sync_now"]()
+        with patch.object(games, "sync_undo", return_value={"put_back": 3, "left": 2}):
+            said = ctx.ui.actions["undo"].run({})
+        self.assertIn("2 files", said)
+        self.assertIn("left as they are", said)
 
     def test_a_library_name_the_site_would_refuse_is_refused(self) -> None:
         ctx, _ = _ready()

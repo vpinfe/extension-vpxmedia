@@ -11,6 +11,7 @@ from common.extensions.contract import Unavailable, get_response, post_response,
 
 ID = "vpxmedia"
 HOST = "media.vpinplay.com"
+NAME = "VPXMedia"
 SITE = f"https://{HOST}"
 API = f"{SITE}/api/v1"
 HOSTS = frozenset({HOST})
@@ -61,12 +62,11 @@ class Building(Unavailable):
 
 
 def _ask(call: Callable[..., Any], *args: Any, **kwargs: Any) -> Any:
-    """`call`, with a failure to reach the service worded as that service's own: the host's
-    line for it names no one, and the person is told it could not be reached, not by whom."""
+    """`call`, with a failure to reach the service worded by its name, not its address."""
     try:
         return call(*args, **kwargs)
     except Exception as exc:  # noqa: BLE001 - requests raises a family of them
-        raise Unavailable(why(exc, at=SITE)) from None
+        raise Unavailable(why(exc, at=SITE).replace(HOST, NAME)) from None
 
 
 def _headers(key: str) -> dict[str, str]:
